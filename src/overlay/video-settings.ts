@@ -76,13 +76,44 @@ const ROTATIONS: Record<number, string> = { 90: 'transpose=1,', 180: 'hflip,vfli
  * One input's picture, filling the frame with what's left over cropped off, and its dials drawn on
  * last so nothing cuts them off. `dials` is the input holding them, if any.
  */
-export function pictureChain(input: number, dials: number | null, out: string, size: Size, fps: string, rotation: number, cropX: number, cropY: number): string {
+export function pictureChain(input: number, dials: number | null, out: string, size: Size, fps: string, rotation: number, cropX: number, cropY: number, framing = ''): string {
   const { width, height } = size;
   const picture = `[${input}:v]${ROTATIONS[rotation] ?? ''}scale=${width}:${height}:force_original_aspect_ratio=increase,`
-    + `crop=${width}:${height}:(iw-ow)*${cropX}:(ih-oh)*${cropY},setsar=1,fps=${fps}`;
+    + `crop=${width}:${height}:(iw-ow)*${cropX}:(ih-oh)*${cropY},setsar=1,fps=${fps}${framing ? `,${framing}` : ''}`;
   return dials != null
     ? `${picture}[${out}picture];[${dials}:v]format=rgba[${out}dials];[${out}picture][${out}dials]overlay=eof_action=repeat,format=yuv420p[${out}]`
     : `${picture},format=yuv420p[${out}]`;
+}
+
+interface FramingView {
+  zoom: number;
+  x: number;
+  y: number;
+}
+
+const num = (v: number) => Number(v.toFixed(4));
+
+/**
+ * Zooms into the finished frame and places the view. With an end view it moves there across the
+ * piece: `offset` is how far into the piece this stretch starts, and `length` the piece's length,
+ * as ffmpeg's clock restarts at each stretch.
+ */
+export function framingFilter(size: Size, framing: { start: FramingView; end?: FramingView } | undefined, offset = 0, length = 1): string {
+  if (!framing) return '';
+  const { width, height } = size;
+  const { start, end } = framing;
+  if (!end || (end.zoom === start.zoom && end.x === start.x && end.y === start.y)) {
+    if (start.zoom <= 1) return '';
+    const w = Math.max(2, Math.round(width / start.zoom / 2) * 2);
+    const h = Math.max(2, Math.round(height / start.zoom / 2) * 2);
+    return `crop=${w}:${h}:(iw-ow)*${num(start.x)}:(ih-oh)*${num(start.y)},scale=${width}:${height}:flags=bicubic`;
+  }
+  // Grows the picture a little every frame and slides a frame-sized window over it.
+  const p = `clip((${num(offset)}+t)/${num(Math.max(1e-3, length))},0,1)`;
+  const mix = (a: number, b: number) => (a === b ? `${num(a)}` : `(${num(a)}+${num(b - a)}*${p})`);
+  const zoom = mix(start.zoom, end.zoom);
+  return `scale=w='trunc(${width}*${zoom}/2)*2':h='trunc(${height}*${zoom}/2)*2':eval=frame:flags=bicubic,`
+    + `crop=${width}:${height}:x='(iw-${width})*${mix(start.x, end.x)}':y='(ih-${height})*${mix(start.y, end.y)}'`;
 }
 
 /** Fills the frame and crops what's left over. With dials, they go on last so nothing cuts them off. */

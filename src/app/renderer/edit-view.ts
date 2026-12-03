@@ -1,6 +1,7 @@
 import {
   DEFAULT_TRANSITION_S, EMPTY_TIMELINE, TRANSITIONS, addMusic, addPieces, addTitle, addVoice, duckGain, blendAt, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
-  pieceLength, pieceStarts, removeItem, setTransition, splitAt, transitionLength, trimMusic, trimPiece, trimTitle,
+  MAX_ZOOM, WHOLE_FRAME, pieceLength, pieceStarts, removeItem, setFraming, setTransition, splitAt, transitionLength, trimMusic, trimPiece, trimTitle, viewAt,
+  type Framing, type View,
   type MusicItem, type Piece, type Timeline, type TransitionKind,
 } from '../../edit/timeline.ts';
 import { TITLE_TEMPLATES, drawTitle, type Picture, type TitleCtx, type TitleItem, type TitleStyle } from '../../edit/titles.ts';
@@ -204,7 +205,47 @@ export function createEditView(host: EditHost) {
     const sideways = rotation % 180 !== 0;
     player.style.width = sideways ? `${stage.clientHeight}px` : '';
     player.style.height = sideways ? `${stage.clientWidth}px` : '';
-    player.style.transform = `translate(-50%, -50%) rotate(${rotation}deg)`;
+    player.dataset.rotation = String(rotation);
+    place(player, WHOLE_FRAME);
+  }
+
+  /** Zooms and moves a player's picture to a piece's view, as the export will crop it. */
+  function place(player: HTMLVideoElement, view: View): void {
+    const rotation = Number(player.dataset.rotation ?? 0);
+    const sideways = rotation % 180 !== 0;
+    const scale = Math.min(player.clientWidth / (player.videoWidth || 16), player.clientHeight / (player.videoHeight || 9));
+    const wide = (player.videoWidth || 16) * scale;
+    const tall = (player.videoHeight || 9) * scale;
+    const [w, h] = sideways ? [tall, wide] : [wide, tall];
+    const dx = (0.5 - view.x) * (view.zoom - 1) * w;
+    const dy = (0.5 - view.y) * (view.zoom - 1) * h;
+    player.style.transform = `translate(-50%, -50%) translate(${dx}px, ${dy}px) scale(${view.zoom}) rotate(${rotation}deg)`;
+    // Only the part the export keeps shows, rather than the zoomed picture spilling into the black bars.
+    if (view.zoom <= 1) {
+      player.style.clipPath = '';
+      return;
+    }
+    const x0 = view.x * (1 - 1 / view.zoom);
+    const y0 = view.y * (1 - 1 / view.zoom);
+    const [x1, y1] = [x0 + 1 / view.zoom, y0 + 1 / view.zoom];
+    // The window is in the picture as you see it, so it's turned back into the video's own way up.
+    const [u0, u1, v0, v1] = ({
+      0: [x0, x1, y0, y1],
+      90: [y0, y1, 1 - x1, 1 - x0],
+      180: [1 - x1, 1 - x0, 1 - y1, 1 - y0],
+      270: [1 - y1, 1 - y0, x0, x1],
+    } as Record<number, number[]>)[((rotation % 360) + 360) % 360] ?? [x0, x1, y0, y1];
+    const left = (player.clientWidth - wide) / 2;
+    const top = (player.clientHeight - tall) / 2;
+    player.style.clipPath = `inset(${top + v0 * tall}px ${player.clientWidth - left - u1 * wide}px ${player.clientHeight - top - v1 * tall}px ${left + u0 * wide}px)`;
+  }
+
+  /** Puts each player's picture at its piece's view for where it is now. */
+  function placeAll(): void {
+    for (const player of players) {
+      const piece = timeline.pieces.find(p => p.id === player.dataset.piece);
+      if (piece) place(player, viewAt(piece, player.currentTime));
+    }
   }
 
   /** Puts a piece into a player, ready at a point in its clip. */
@@ -219,6 +260,7 @@ export function createEditView(host: EditHost) {
     player.dataset.piece = piece.id;
     player.volume = timeline.clipVolume;
     player.currentTime = clipTime;
+    place(player, viewAt(piece, clipTime));
     return true;
   }
 
@@ -465,6 +507,7 @@ export function createEditView(host: EditHost) {
     if (player.currentTime >= piece.to - 0.5 / fps || player.ended) advance();
     syncSounds();
     if (playing) blendStep();
+    placeAll();
     renderTime();
     renderPlayhead(true);
     drawTitles();
@@ -904,6 +947,7 @@ export function createEditView(host: EditHost) {
     if (title) renderTitlePanel(title);
     if (piece) {
       $('edit-piece-name').textContent = nameOf(piece.path);
+      renderFramingPanel(piece);
       $('edit-piece-range').textContent = `Uses ${host.clock(piece.from, true)} to ${host.clock(piece.to, true)} of the clip, ${host.clock(pieceLength(piece), true)} long.`;
     }
     if (music) {
@@ -934,6 +978,27 @@ export function createEditView(host: EditHost) {
     $('edit-cut-note').textContent = piece.transition && real < piece.transition.duration - 1e-3
       ? `Held to ${real.toFixed(1)} s, as a transition can take at most half of the shorter piece.`
       : piece.transition ? 'The two pieces overlap by this much, so the video gets shorter by the same amount.' : 'A straight cut from one piece to the next.';
+  }
+
+  function renderFramingPanel(piece: Piece): void {
+    const framing = piece.framing;
+    const start = framing?.start ?? WHOLE_FRAME;
+    const end = framing?.end ?? start;
+    const put = (id: string, value: number) => {
+      const input = $<HTMLInputElement>(id);
+      if (document.activeElement !== input) input.value = String(Math.round(value * 100));
+    };
+    put('edit-frame-zoom', start.zoom);
+    put('edit-frame-x', start.x);
+    put('edit-frame-y', start.y);
+    put('edit-frame-zoom-end', end.zoom);
+    put('edit-frame-x-end', end.x);
+    put('edit-frame-y-end', end.y);
+    $<HTMLInputElement>('edit-frame-moving').checked = Boolean(framing?.end);
+    $('edit-frame-end').hidden = !framing?.end;
+    $('edit-frame-zoom-value').textContent = `${Math.round(start.zoom * 100)}%`;
+    $('edit-frame-zoom-end-value').textContent = `${Math.round(end.zoom * 100)}%`;
+    $<HTMLButtonElement>('edit-frame-reset').disabled = !framing;
   }
 
   function renderTitlePanel(t: TitleItem): void {
@@ -1140,6 +1205,9 @@ export function createEditView(host: EditHost) {
 
   // ---- Wiring ----
 
+  // A clip's size is only known once its preview has loaded, so its framing is worked out again then.
+  for (const player of players) player.addEventListener('loadedmetadata', placeAll);
+
   const lanes = $('edit-lanes');
   lanes.addEventListener('pointerdown', onPointerDown);
   lanes.addEventListener('pointermove', onPointerMove);
@@ -1214,6 +1282,51 @@ export function createEditView(host: EditHost) {
   });
   $('edit-piece-remove').addEventListener('click', removeSelected);
   $('edit-add-title').addEventListener('click', addTitleHere);
+
+  // Framing: the sliders move the picture as they go, and count as one change for undo.
+  const framedPiece = () => timeline.pieces.find(p => p.id === selected) ?? null;
+  let framingBase: Timeline | null = null;
+  const framingSlider = (id: string, which: 'start' | 'end', key: keyof View) => {
+    const input = $<HTMLInputElement>(id);
+    input.addEventListener('input', () => {
+      const piece = framedPiece();
+      if (!piece) return;
+      framingBase ??= timeline;
+      const current: Framing = piece.framing ?? { start: { ...WHOLE_FRAME } };
+      const view = { ...(which === 'end' ? current.end ?? current.start : current.start), [key]: Number(input.value) / 100 };
+      const next: Framing = which === 'end' ? { start: current.start, end: view } : { start: view, end: current.end };
+      timeline = setFraming(timeline, piece.id, next);
+      // Shows the moment that framing applies to: the start of the piece, or its end.
+      const index = timeline.pieces.findIndex(p => p.id === piece.id);
+      const begins = pieceStarts(timeline)[index];
+      time = which === 'start' ? begins : begins + pieceLength(piece) - 0.05;
+      void showFrame();
+      render();
+    });
+    input.addEventListener('change', () => {
+      if (framingBase && framingBase !== timeline) commit(timeline, framingBase);
+      framingBase = null;
+    });
+  };
+  framingSlider('edit-frame-zoom', 'start', 'zoom');
+  framingSlider('edit-frame-x', 'start', 'x');
+  framingSlider('edit-frame-y', 'start', 'y');
+  framingSlider('edit-frame-zoom-end', 'end', 'zoom');
+  framingSlider('edit-frame-x-end', 'end', 'x');
+  framingSlider('edit-frame-y-end', 'end', 'y');
+  for (const id of ['edit-frame-zoom', 'edit-frame-zoom-end']) $<HTMLInputElement>(id).max = String(MAX_ZOOM * 100);
+  $<HTMLInputElement>('edit-frame-moving').addEventListener('change', event => {
+    const piece = framedPiece();
+    if (!piece) return;
+    const start = piece.framing?.start ?? { ...WHOLE_FRAME };
+    // A slow zoom starts by moving in a little further than where it begins, as most do.
+    const end = (event.target as HTMLInputElement).checked ? { ...start, zoom: Math.min(MAX_ZOOM, start.zoom + 0.3) } : undefined;
+    commit(setFraming(timeline, piece.id, { start, end }));
+  });
+  $('edit-frame-reset').addEventListener('click', () => {
+    const piece = framedPiece();
+    if (piece) commit(setFraming(timeline, piece.id, null));
+  });
   $('edit-record').addEventListener('click', () => { void toggleRecording(); });
   navigator.mediaDevices?.addEventListener('devicechange', () => { void listMicrophones(); });
 

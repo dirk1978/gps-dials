@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_VIDEO, frameAspect, outputFps, outputKbps, outputSize, videoFilter, withinClips, type VideoSettings } from './video-settings.ts';
+import { DEFAULT_VIDEO, frameAspect, outputFps, outputKbps, outputSize, videoFilter, withinClips, framingFilter, pictureChain, type VideoSettings } from './video-settings.ts';
 
 const uhd = { width: 3840, height: 2160 };
 const set = (changes: Partial<VideoSettings>) => ({ ...DEFAULT_VIDEO, ...changes });
@@ -54,4 +54,14 @@ test('keeps every stretch inside its clip, dropping any that fall past the end',
   const kept = withinClips(items, clip => { asked.push(clip); return clip === 'a' ? 40 : 10; });
   assert.deepEqual(kept, [{ clip: 'a', from: 20, to: 26 }, { clip: 'a', from: 38, to: 40 }, { clip: 'b', from: 0, to: 3 }]);
   assert.deepEqual(asked, ['a', 'b']);
+});
+
+test('frames a piece in, still or moving', () => {
+  assert.equal(framingFilter(uhd, undefined), '');
+  assert.equal(framingFilter(uhd, { start: { zoom: 1, x: 0.5, y: 0.5 } }), '');
+  assert.equal(framingFilter(uhd, { start: { zoom: 2, x: 0.25, y: 1 } }), 'crop=1920:1080:(iw-ow)*0.25:(ih-oh)*1,scale=3840:2160:flags=bicubic');
+  const moving = framingFilter(uhd, { start: { zoom: 1, x: 0.5, y: 0.5 }, end: { zoom: 2, x: 0.5, y: 0 } }, 2, 8);
+  assert.match(moving, /^scale=w='trunc\(3840\*\(1\+1\*clip\(\(2\+t\)\/8,0,1\)\)\/2\)\*2'.*eval=frame/);
+  assert.match(moving, /crop=3840:2160:x='\(iw-3840\)\*0\.5':y='\(ih-2160\)\*\(0\.5\+-0\.5\*clip/);
+  assert.ok(pictureChain(0, null, 'out', uhd, '50', 0, 0.5, 0.5, 'crop=2:2:0:0').includes('fps=50,crop=2:2:0:0,format=yuv420p[out]'));
 });

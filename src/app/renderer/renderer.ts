@@ -541,10 +541,12 @@ const exportView = createExportView({
         const piece = edit.pieces[s.index];
         const length = s.kind === 'piece' ? s.to - s.from : s.length;
         const titles = titlesDuring(edit.titles, s.start, s.start + length);
-        if (s.kind === 'piece') return { ...videoItem(piece.path, { from: s.from, to: s.to }), titles };
+        // A slow zoom runs across the whole piece, so each stretch says where in the piece it starts.
+        const framed = (p: typeof piece, from: number) => (p.framing ? { framing: p.framing, framingOffset: from - p.from, framingLength: p.to - p.from } : {});
+        if (s.kind === 'piece') return { ...videoItem(piece.path, { from: s.from, to: s.to }), ...framed(piece, s.from), titles };
         const before = edit.pieces[s.index - 1];
-        const previous = videoItem(before.path, { from: before.to - length, to: before.to });
-        return { ...videoItem(piece.path, { from: piece.from, to: piece.from + length }), titles, transition: { kind: s.transition, previous } };
+        const previous = { ...videoItem(before.path, { from: before.to - length, to: before.to }), ...framed(before, before.to - length) };
+        return { ...videoItem(piece.path, { from: piece.from, to: piece.from + length }), ...framed(piece, piece.from), titles, transition: { kind: s.transition, previous } };
       });
     }
     const list = clipsForTrack().length ? clipsForTrack() : folderClips;

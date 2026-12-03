@@ -574,6 +574,8 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 .edit-lane.music { height: 40px; }
 .edit-lane.titles { height: 30px; margin-top: 4px; }
 .edit-lane.voice { height: 34px; }
+#edit-frame-end { display: flex; flex-direction: column; gap: 8px; }
+#edit-frame-end[hidden] { display: none; }
 .edit-music.voice { background: linear-gradient(180deg, #6e3a4b, #4f2834); border-color: rgba(255, 120, 150, 0.6); }
 .edit-record.recording { background: #c0303f; border-color: #ff6b7a; color: #fff; }
 #edit-stage.recording { outline: 3px solid #c0303f; outline-offset: -3px; }

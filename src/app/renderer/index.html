@@ -176,6 +176,22 @@
           <p id="edit-piece-name" class="edit-name"></p>
           <p id="edit-piece-range" class="hint"></p>
           <p class="hint">Drag either end on the timeline to trim it. The player shows the frame where the cut falls, and the gap closes up by itself.</p>
+          <h3>Framing</h3>
+          <label class="edit-slider">Zoom <span id="edit-frame-zoom-value"></span><input id="edit-frame-zoom" type="range" min="100" max="400" step="1"></label>
+          <div class="export-pair">
+            <label>Across <input id="edit-frame-x" type="range" min="0" max="100" step="1"></label>
+            <label>Up and down <input id="edit-frame-y" type="range" min="0" max="100" step="1"></label>
+          </div>
+          <label class="check"><input id="edit-frame-moving" type="checkbox"> Slow zoom or pan to another framing</label>
+          <div id="edit-frame-end" hidden>
+            <p class="hint">Where it ends up by the end of the clip.</p>
+            <label class="edit-slider">End zoom <span id="edit-frame-zoom-end-value"></span><input id="edit-frame-zoom-end" type="range" min="100" max="400" step="1"></label>
+            <div class="export-pair">
+              <label>End across <input id="edit-frame-x-end" type="range" min="0" max="100" step="1"></label>
+              <label>End up and down <input id="edit-frame-y-end" type="range" min="0" max="100" step="1"></label>
+            </div>
+          </div>
+          <button id="edit-frame-reset">Show the whole frame</button>
           <button id="edit-piece-remove">Remove from timeline</button>
         </div>
         <div id="edit-music-panel" hidden>

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { audibleMusic, duckExpression, mixArgs } from './mix.ts';
 import {
   EMPTY_TIMELINE, MIN_PIECE_S, addMusic, addPieces, changeMusic, duration, locate, movePiece, musicGain, normaliseTimeline,
-  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, blendAt, sections, setTransition, transitionLength, addVoice, duckGain, DUCK_RAMP_S,
+  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, blendAt, sections, setTransition, transitionLength, addVoice, duckGain, DUCK_RAMP_S, setFraming, viewAt,
 } from './timeline.ts';
 
 const three = (): Timeline => addPieces(EMPTY_TIMELINE, [
@@ -224,4 +224,21 @@ test('saved projects without voiceovers still open, and keep their dip', () => {
   const loaded = normaliseTimeline({ pieces: [], music: [] });
   assert.deepEqual([loaded.voice, loaded.duck], [[], 0.7]);
   assert.equal(normaliseTimeline({ voice: [{ path: 'v.m4a', duration: 3 }], duck: 0.4 }).voice[0].volume, 1);
+});
+
+test('a piece can be framed in, and move from one framing to another across it', () => {
+  let t = three();
+  const id = t.pieces[0].id;
+  assert.deepEqual(viewAt(t.pieces[0], 3), { zoom: 1, x: 0.5, y: 0.5 });
+  t = setFraming(t, id, { start: { zoom: 2, x: 0.2, y: 0.5 } });
+  assert.deepEqual(viewAt(t.pieces[0], 7), { zoom: 2, x: 0.2, y: 0.5 });
+  t = setFraming(t, id, { start: { zoom: 1, x: 0.5, y: 0.5 }, end: { zoom: 3, x: 1, y: 0 } });
+  assert.deepEqual(viewAt(t.pieces[0], 5), { zoom: 2, x: 0.75, y: 0.25 }, 'half way through the piece');
+  assert.deepEqual(viewAt(t.pieces[0], 10).zoom, 3);
+  t = setFraming(t, id, { start: { zoom: 9, x: 2, y: -1 } });
+  assert.deepEqual(t.pieces[0].framing!.start, { zoom: 4, x: 1, y: 0 }, 'held to what makes sense');
+  t = setFraming(t, id, { start: { zoom: 1, x: 0.3, y: 0.5 } });
+  assert.equal(t.pieces[0].framing, undefined, 'the whole frame, not moving, is no framing');
+  t = setFraming(t, id, { start: { zoom: 1.5, x: 0.3, y: 0.5 }, end: { zoom: 1.5, x: 0.7, y: 0.5 } });
+  assert.deepEqual(normaliseTimeline(JSON.parse(JSON.stringify(t))).pieces[0].framing, t.pieces[0].framing);
 });

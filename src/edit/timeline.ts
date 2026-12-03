@@ -26,6 +26,22 @@ export interface Transition {
   duration: number;
 }
 
+/** How much of the frame a piece shows: 1 is all of it, 2 is half as wide, zoomed in. `x` and `y` place the view, 0 at the left or top. */
+export interface View {
+  zoom: number;
+  x: number;
+  y: number;
+}
+
+/** A piece's framing. With an end, it moves there across the piece: a slow zoom or pan. */
+export interface Framing {
+  start: View;
+  end?: View;
+}
+
+export const WHOLE_FRAME: View = { zoom: 1, x: 0.5, y: 0.5 };
+export const MAX_ZOOM = 4;
+
 /** A stretch of one clip. The same clip can appear many times, cut into pieces. */
 export interface Piece {
   id: string;
@@ -35,6 +51,40 @@ export interface Piece {
   to: number;
   /** How the piece before gives way to this one. None is a straight cut. */
   transition?: Transition;
+  /** Cropped in, and maybe moving. None shows the whole frame. */
+  framing?: Framing;
+}
+
+const tidyView = (v: Partial<View> | undefined): View => ({
+  zoom: clamp(Number(v?.zoom) || 1, 1, MAX_ZOOM),
+  x: clamp(Number.isFinite(v?.x) ? v!.x! : 0.5, 0, 1),
+  y: clamp(Number.isFinite(v?.y) ? v!.y! : 0.5, 0, 1),
+});
+
+/** The view at a point in a piece's clip, part way from its start framing to its end one. */
+export function viewAt(piece: Piece, clipTime: number): View {
+  const framing = piece.framing;
+  if (!framing) return WHOLE_FRAME;
+  if (!framing.end) return framing.start;
+  const p = clamp((clipTime - piece.from) / Math.max(1e-6, piece.to - piece.from), 0, 1);
+  const mix = (a: number, b: number) => a + (b - a) * p;
+  return { zoom: mix(framing.start.zoom, framing.end.zoom), x: mix(framing.start.x, framing.end.x), y: mix(framing.start.y, framing.end.y) };
+}
+
+/** Sets a piece's framing, or clears it with null. A framing showing the whole frame and not moving is no framing at all. */
+export function setFraming(t: Timeline, id: string, framing: Framing | null): Timeline {
+  return {
+    ...t,
+    pieces: t.pieces.map(p => {
+      if (p.id !== id) return p;
+      const { framing: _old, ...rest } = p;
+      if (!framing) return rest;
+      const start = tidyView(framing.start);
+      const end = framing.end ? tidyView(framing.end) : undefined;
+      const still = (v: View) => v.zoom === 1;
+      return still(start) && (!end || still(end)) ? rest : { ...rest, framing: end ? { start, end } : { start } };
+    }),
+  };
 }
 
 export interface MusicItem {
@@ -334,7 +384,8 @@ export function normaliseTimeline(raw: unknown): Timeline {
     .map(p => {
       const piece: Piece = { id: String(p.id || newId('p')), path: p.path, from: Math.max(0, p.from), to: p.to };
       const known = TRANSITIONS.some(x => x.kind === p.transition?.kind);
-      return known && finite(p.transition?.duration) ? { ...piece, transition: { kind: p.transition!.kind, duration: Math.max(0, p.transition!.duration) } } : piece;
+      const withTransition = known && finite(p.transition?.duration) ? { ...piece, transition: { kind: p.transition!.kind, duration: Math.max(0, p.transition!.duration) } } : piece;
+      return p.framing?.start ? { ...withTransition, framing: p.framing.end ? { start: tidyView(p.framing.start), end: tidyView(p.framing.end) } : { start: tidyView(p.framing.start) } } : withTransition;
     });
   const audio = (items: unknown, prefix: string, volume: number) => (Array.isArray(items) ? items as Partial<MusicItem>[] : [])
     .filter(m => m && typeof m.path === 'string' && finite(m.duration) && m.duration > 0)

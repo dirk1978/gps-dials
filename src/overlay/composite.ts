@@ -11,7 +11,7 @@ import { isUpsideDown } from '../sync/orientation.ts';
 import { drawFrame, type Ctx } from './draw.ts';
 import { DEFAULT_UPDATE_HZ, clipGeometry, overlayFrame, registerFonts } from './export.ts';
 import type { Template } from './template.ts';
-import { pictureChain, type Size, type VideoSettings } from './video-settings.ts';
+import { framingFilter, pictureChain, type Size, type VideoSettings } from './video-settings.ts';
 
 const AUDIO_ARGS = ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2'];
 const SAME_SOUND = 'aresample=48000,aformat=channel_layouts=stereo';
@@ -25,6 +25,10 @@ export interface Source {
   to: number;
   manualRotation: number;
   autoRotate: boolean;
+  /** The piece's framing from the Edit tab, and where this stretch sits in the piece, for a slow zoom. */
+  framing?: { start: { zoom: number; x: number; y: number }; end?: { zoom: number; x: number; y: number } };
+  framingOffset?: number;
+  framingLength?: number;
 }
 
 export interface VideoJob extends Source {
@@ -109,7 +113,8 @@ export async function renderVideo(job: VideoJob, onProgress: (fraction: number) 
         draw: (ctx, i) => drawFrame(ctx as unknown as Ctx, prepared.frame, start + i / DEFAULT_UPDATE_HZ),
       }, String(DEFAULT_UPDATE_HZ));
     }
-    chains.push(pictureChain(s, dials, s === 0 ? 'incoming' : 'outgoing', size, fps, rotation, settings.cropX, settings.cropY));
+    const framing = framingFilter(size, source.framing, source.framingOffset ?? 0, source.framingLength ?? duration);
+    chains.push(pictureChain(s, dials, s === 0 ? 'incoming' : 'outgoing', size, fps, rotation, settings.cropX, settings.cropY, framing));
   }
   let shown = '[incoming]';
   if (job.transition) {
