@@ -72,14 +72,22 @@ export function outputKbps(sourceKbps: number, source: Size, size: Size, s: Vide
 
 const ROTATIONS: Record<number, string> = { 90: 'transpose=1,', 180: 'hflip,vflip,', 270: 'transpose=2,' };
 
+/**
+ * One input's picture, filling the frame with what's left over cropped off, and its dials drawn on
+ * last so nothing cuts them off. `dials` is the input holding them, if any.
+ */
+export function pictureChain(input: number, dials: number | null, out: string, size: Size, fps: string, rotation: number, cropX: number, cropY: number): string {
+  const { width, height } = size;
+  const picture = `[${input}:v]${ROTATIONS[rotation] ?? ''}scale=${width}:${height}:force_original_aspect_ratio=increase,`
+    + `crop=${width}:${height}:(iw-ow)*${cropX}:(ih-oh)*${cropY},setsar=1,fps=${fps}`;
+  return dials != null
+    ? `${picture}[${out}picture];[${dials}:v]format=rgba[${out}dials];[${out}picture][${out}dials]overlay=eof_action=repeat,format=yuv420p[${out}]`
+    : `${picture},format=yuv420p[${out}]`;
+}
+
 /** Fills the frame and crops what's left over. With dials, they go on last so nothing cuts them off. */
 export function videoFilter(size: Size, fps: string, rotation: number, cropX: number, cropY: number, dials: boolean): string {
-  const { width, height } = size;
-  const picture = `[0:v]${ROTATIONS[rotation] ?? ''}scale=${width}:${height}:force_original_aspect_ratio=increase,`
-    + `crop=${width}:${height}:(iw-ow)*${cropX}:(ih-oh)*${cropY},setsar=1,fps=${fps}`;
-  return dials
-    ? `${picture}[picture];[1:v]format=rgba[dials];[picture][dials]overlay=eof_action=repeat,format=yuv420p[out]`
-    : `${picture},format=yuv420p[out]`;
+  return pictureChain(0, dials ? 1 : null, 'out', size, fps, rotation, cropX, cropY);
 }
 
 /** The shortest stretch of a clip worth exporting. Anything less is a rounding error. */

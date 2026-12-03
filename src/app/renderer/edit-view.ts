@@ -1,6 +1,7 @@
 import {
-  EMPTY_TIMELINE, addMusic, addPieces, addTitle, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
-  pieceLength, pieceStarts, removeItem, splitAt, trimMusic, trimPiece, trimTitle, type MusicItem, type Piece, type Timeline,
+  DEFAULT_TRANSITION_S, EMPTY_TIMELINE, TRANSITIONS, addMusic, addPieces, addTitle, blendAt, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
+  pieceLength, pieceStarts, removeItem, setTransition, splitAt, transitionLength, trimMusic, trimPiece, trimTitle,
+  type MusicItem, type Piece, type Timeline, type TransitionKind,
 } from '../../edit/timeline.ts';
 import { TITLE_TEMPLATES, drawTitle, type Picture, type TitleCtx, type TitleItem, type TitleStyle } from '../../edit/titles.ts';
 import { FONTS } from '../../overlay/template.ts';
@@ -54,7 +55,14 @@ const MUSIC_DRIFT_S = 0.15;
 const HISTORY_LIMIT = 200;
 const TICK_STEPS = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200];
 
+/** How far through a dip to black or white the old piece is gone, as ffmpeg's export draws it. */
+const DIP_OUT = 0.2;
+
 const nameOf = (path: string) => path.split(/[\\/]/).pop()!;
+const smoothstep = (low: number, high: number, v: number) => {
+  const t = Math.min(1, Math.max(0, (v - low) / (high - low)));
+  return t * t * (3 - 2 * t);
+};
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
 /** Each clip keeps one colour wherever its pieces end up. */
@@ -97,6 +105,7 @@ export function createEditView(host: EditHost) {
   const logos = new Map<string, HTMLImageElement>();
   const players = [$<HTMLVideoElement>('edit-video-a'), $<HTMLVideoElement>('edit-video-b')];
   let active = 0;
+  const layers = players.map(p => p.parentElement as HTMLElement);
   /** The piece the active player is showing while playing. */
   let playingIndex = -1;
   const previews = new Map<string, PreviewClip>();
@@ -118,7 +127,8 @@ export function createEditView(host: EditHost) {
     // The pieces may have moved under the player, so it starts again from where it is.
     if (playing) pause();
     time = clamp(time, 0, duration(timeline));
-    if (selected && !timeline.pieces.some(p => p.id === selected) && !timeline.music.some(m => m.id === selected) && !timeline.titles.some(m => m.id === selected)) selected = null;
+    const known = (id: string) => timeline.pieces.some(p => p.id === id) || timeline.music.some(m => m.id === id) || timeline.titles.some(m => m.id === id);
+    if (selected && !known(selected.replace(/^cut:/, ''))) selected = null;
     host.edited();
     prepareAll();
     syncSounds();
@@ -217,8 +227,16 @@ export function createEditView(host: EditHost) {
     const at = locate(timeline, time);
     $('edit-empty').hidden = at != null;
     renderTime();
+    clearBlend();
     if (!at) {
       players.forEach(p => { p.classList.remove('showing'); });
+      return;
+    }
+    const blend = blendAt(timeline, time);
+    if (blend && load(players[active], blend.from.piece, blend.from.clipTime) && load(players[1 - active], blend.to.piece, blend.to.clipTime)) {
+      $('edit-waiting').hidden = true;
+      applyBlend(blend.kind, blend.progress, active);
+      drawTitles();
       return;
     }
     if (!load(players[active], at.piece, at.clipTime)) {
@@ -231,6 +249,72 @@ export function createEditView(host: EditHost) {
     }
     $('edit-waiting').hidden = true;
     showPlayer(active);
+  }
+
+  // ---- Transitions ----
+
+  /** Mixes the two players the way the export will: `outgoing` is the player showing the piece going out. */
+  function applyBlend(kind: TransitionKind, progress: number, outgoing: number): void {
+    const p = clamp(progress, 0, 1);
+    const [out, inc] = [layers[outgoing], layers[1 - outgoing]];
+    players.forEach(player => player.classList.add('showing'));
+    clearLayer(out);
+    clearLayer(inc);
+    inc.style.zIndex = '1';
+    const stage = $('edit-stage');
+    stage.style.background = kind === 'fadewhite' ? '#ffffff' : '';
+    if (kind === 'fade') inc.style.opacity = String(p);
+    else if (kind === 'fadeblack' || kind === 'fadewhite') {
+      // As ffmpeg draws it: out to the colour in the first fifth, then a slow rise into the new piece.
+      out.style.opacity = String(1 - smoothstep(0, DIP_OUT, p));
+      inc.style.opacity = String(smoothstep(DIP_OUT, 1, p));
+    } else if (kind === 'wipeleft') inc.style.clipPath = `inset(0 0 0 ${(1 - p) * 100}%)`;
+    else if (kind === 'wiperight') inc.style.clipPath = `inset(0 ${(1 - p) * 100}% 0 0)`;
+    else if (kind === 'slideleft') {
+      out.style.transform = `translateX(${-p * 100}%)`;
+      inc.style.transform = `translateX(${(1 - p) * 100}%)`;
+    } else if (kind === 'slideup') {
+      out.style.transform = `translateY(${-p * 100}%)`;
+      inc.style.transform = `translateY(${(1 - p) * 100}%)`;
+    } else if (kind === 'circleopen') inc.style.clipPath = `circle(${p * 75}% at 50% 50%)`;
+    players[outgoing].volume = timeline.clipVolume * (1 - p);
+    players[1 - outgoing].volume = timeline.clipVolume * p;
+  }
+
+  function clearLayer(layer: HTMLElement): void {
+    layer.style.opacity = '';
+    layer.style.clipPath = '';
+    layer.style.transform = '';
+    layer.style.zIndex = '';
+  }
+
+  function clearBlend(): void {
+    layers.forEach(clearLayer);
+    $('edit-stage').style.background = '';
+    for (const p of players) p.volume = timeline.clipVolume;
+  }
+
+  /** While playing into a transition, starts the next piece under the one going out, and mixes them. */
+  function blendStep(): void {
+    const index = playingIndex + 1;
+    const length = transitionLength(timeline, index);
+    const next = timeline.pieces[index];
+    if (!next || length <= 0) return;
+    const start = pieceStarts(timeline)[index];
+    if (time < start) return;
+    const other = players[1 - active];
+    const want = next.from + (time - start);
+    if (other.dataset.piece !== next.id && !load(other, next, want)) return;
+    if (other.paused) {
+      other.currentTime = want;
+      void other.play().catch(() => {});
+    }
+    applyBlend(next.transition!.kind, (time - start) / length, active);
+  }
+
+  function transitionAtCut(id: string): void {
+    selected = `cut:${id}`;
+    render();
   }
 
   // ---- Titles ----
@@ -339,7 +423,8 @@ export function createEditView(host: EditHost) {
   async function play(): Promise<void> {
     if (playing || timeline.pieces.length === 0) return;
     if (time >= duration(timeline) - 0.05) time = 0;
-    const at = locate(timeline, time)!;
+    const blend = blendAt(timeline, time);
+    const at = blend ? blend.from : locate(timeline, time)!;
     if (!load(players[active], at.piece, at.clipTime)) {
       host.status('That clip\'s preview is still being prepared.');
       return;
@@ -355,6 +440,7 @@ export function createEditView(host: EditHost) {
 
   function pause(): void {
     playing = false;
+    clearBlend();
     players.forEach(p => p.pause());
     for (const sound of sounds.values()) sound.pause();
     $('edit-play').textContent = 'Play';
@@ -373,6 +459,7 @@ export function createEditView(host: EditHost) {
     time = starts[playingIndex] + clamp(player.currentTime - piece.from, 0, pieceLength(piece));
     if (player.currentTime >= piece.to - 0.5 / fps || player.ended) advance();
     syncSounds();
+    if (playing) blendStep();
     renderTime();
     renderPlayhead(true);
     drawTitles();
@@ -391,6 +478,7 @@ export function createEditView(host: EditHost) {
     const other = players[1 - active];
     if (other.dataset.piece === next.id || load(other, next, next.from)) {
       void other.play().catch(() => {});
+      clearBlend();
       showPlayer(1 - active);
       current.pause();
       preloadNext();
@@ -593,6 +681,20 @@ export function createEditView(host: EditHost) {
     return block;
   }
 
+  function cutMarker(piece: Piece, index: number, start: number): HTMLElement {
+    const marker = document.createElement('div');
+    const length = transitionLength(timeline, index);
+    marker.className = `edit-cut${length > 0 ? ' has' : ''}${selected === `cut:${piece.id}` ? ' selected' : ''}`;
+    marker.dataset.cut = piece.id;
+    const width = Math.max(14, x(length));
+    marker.style.left = `${x(start + length / 2) - width / 2}px`;
+    marker.style.width = `${width}px`;
+    const label = TRANSITIONS.find(t => t.kind === piece.transition?.kind)?.label;
+    marker.title = length > 0 ? `${label}, ${length.toFixed(1)} s. Click to change it.` : 'A straight cut. Click to add a transition.';
+    marker.textContent = length > 0 ? '⧖' : '+';
+    return marker;
+  }
+
   function titleBlock(t: TitleItem): HTMLElement {
     const block = document.createElement('div');
     block.className = 'edit-title';
@@ -624,7 +726,7 @@ export function createEditView(host: EditHost) {
     $('edit-lanes').style.width = `${width}px`;
     renderRuler(width);
     const starts = pieceStarts(timeline);
-    $('edit-video-lane').replaceChildren(videoHint, ...timeline.pieces.map((p, i) => pieceBlock(p, starts[i])));
+    $('edit-video-lane').replaceChildren(videoHint, ...timeline.pieces.map((p, i) => pieceBlock(p, starts[i])), ...timeline.pieces.slice(1).map((p, i) => cutMarker(p, i + 1, starts[i + 1])));
     const end = document.createElement('div');
     end.className = 'edit-end';
     end.style.left = `${x(length)}px`;
@@ -698,10 +800,13 @@ export function createEditView(host: EditHost) {
     $<HTMLInputElement>('edit-clip-volume').value = String(Math.round(timeline.clipVolume * 100));
     $('edit-clip-volume-value').textContent = `${Math.round(timeline.clipVolume * 100)}%`;
     const title = timeline.titles.find(t => t.id === selected);
+    const cutIndex = selected?.startsWith('cut:') ? timeline.pieces.findIndex(p => p.id === selected!.slice(4)) : -1;
     $('edit-piece-panel').hidden = !piece;
     $('edit-music-panel').hidden = !music;
     $('edit-title-panel').hidden = !title;
-    $('edit-nothing').hidden = Boolean(piece || music || title);
+    $('edit-cut-panel').hidden = cutIndex < 1;
+    $('edit-nothing').hidden = Boolean(piece || music || title || cutIndex >= 1);
+    if (cutIndex >= 1) renderCutPanel(cutIndex);
     if (title) renderTitlePanel(title);
     if (piece) {
       $('edit-piece-name').textContent = nameOf(piece.path);
@@ -721,6 +826,20 @@ export function createEditView(host: EditHost) {
       set('edit-music-fade-out', music.fadeOut);
       $('edit-music-range').textContent = `Plays ${host.clock(musicLength(music), true)} of ${host.clock(music.duration)}${music.from > 0 ? `, from ${host.clock(music.from, true)} into the song` : ''}.`;
     }
+  }
+
+  function renderCutPanel(index: number): void {
+    const piece = timeline.pieces[index];
+    $('edit-cut-names').textContent = `${nameOf(timeline.pieces[index - 1].path)} to ${nameOf(piece.path)}`;
+    const kind = $<HTMLSelectElement>('edit-cut-kind');
+    if (document.activeElement !== kind) kind.value = piece.transition?.kind ?? '';
+    const length = $<HTMLInputElement>('edit-cut-length');
+    if (document.activeElement !== length) length.value = String(piece.transition?.duration ?? DEFAULT_TRANSITION_S);
+    length.disabled = !piece.transition;
+    const real = transitionLength(timeline, index);
+    $('edit-cut-note').textContent = piece.transition && real < piece.transition.duration - 1e-3
+      ? `Held to ${real.toFixed(1)} s, as a transition can take at most half of the shorter piece.`
+      : piece.transition ? 'The two pieces overlap by this much, so the video gets shorter by the same amount.' : 'A straight cut from one piece to the next.';
   }
 
   function renderTitlePanel(t: TitleItem): void {
@@ -782,6 +901,11 @@ export function createEditView(host: EditHost) {
 
   function onPointerDown(event: PointerEvent): void {
     if (event.button !== 0) return;
+    const cut = (event.target as HTMLElement).closest<HTMLElement>('.edit-cut');
+    if (cut) {
+      transitionAtCut(cut.dataset.cut!);
+      return;
+    }
     const hit = pieceAt(event.target);
     const lanes = $('edit-lanes');
     lanes.setPointerCapture(event.pointerId);
@@ -996,6 +1120,31 @@ export function createEditView(host: EditHost) {
   });
   $('edit-piece-remove').addEventListener('click', removeSelected);
   $('edit-add-title').addEventListener('click', addTitleHere);
+
+  const cutPiece = () => (selected?.startsWith('cut:') ? timeline.pieces.find(p => p.id === selected!.slice(4)) ?? null : null);
+  $<HTMLSelectElement>('edit-cut-kind').append(...[{ kind: '', label: 'Straight cut' }, ...TRANSITIONS].map(t => {
+    const option = document.createElement('option');
+    option.value = t.kind;
+    option.textContent = t.label;
+    return option;
+  }));
+  $<HTMLSelectElement>('edit-cut-kind').addEventListener('change', event => {
+    const piece = cutPiece();
+    if (!piece) return;
+    const kind = (event.target as HTMLSelectElement).value as TransitionKind | '';
+    commit(setTransition(timeline, piece.id, kind ? { kind, duration: piece.transition?.duration ?? DEFAULT_TRANSITION_S } : null));
+  });
+  $<HTMLInputElement>('edit-cut-length').addEventListener('change', event => {
+    const piece = cutPiece();
+    if (!piece?.transition) return;
+    commit(setTransition(timeline, piece.id, { ...piece.transition, duration: Math.max(0.1, Number((event.target as HTMLInputElement).value) || DEFAULT_TRANSITION_S) }));
+  });
+  $('edit-cut-all').addEventListener('click', () => {
+    const piece = cutPiece();
+    if (!piece) return;
+    commit({ ...timeline, pieces: timeline.pieces.map((p, i) => (i === 0 ? p : setTransition({ ...timeline, pieces: [p] }, p.id, piece.transition ?? null).pieces[0])) });
+    host.status(piece.transition ? 'Every cut now has this transition.' : 'Every cut is now a straight cut.');
+  });
   $('edit-title-remove').addEventListener('click', removeSelected);
 
   const selectedTitle = () => timeline.titles.find(t => t.id === selected) ?? null;

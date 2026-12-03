@@ -9,7 +9,7 @@ import { createCompareView, type CompareApi, type SourceItem } from './compare-v
 import { createEditor } from './editor.ts';
 import { createEditView } from './edit-view.ts';
 import { createExportView, type Cut, type VideoPlan } from './export-view.ts';
-import { EMPTY_TIMELINE, pieceStarts, type Timeline } from '../../edit/timeline.ts';
+import { EMPTY_TIMELINE, duration, sections, type Timeline } from '../../edit/timeline.ts';
 import { titlesDuring, type TitleStyle } from '../../edit/titles.ts';
 import type { ClipSensors } from '../../devices/types.ts';
 import { allDials } from '../../activities/showcase.ts';
@@ -534,9 +534,17 @@ const exportView = createExportView({
     const pieces = editView.timeline().pieces;
     // A timeline made on the Edit tab decides what goes in, and in what order.
     if (pieces.length) {
+      // Each piece without the ends it shares with a transition, and each transition, which draws on both pieces.
       const edit = editView.timeline();
-      const starts = pieceStarts(edit);
-      return pieces.map((p, i) => ({ ...videoItem(p.path, { from: p.from, to: p.to }), titles: titlesDuring(edit.titles, starts[i], starts[i] + p.to - p.from) }));
+      return sections(edit).map(s => {
+        const piece = edit.pieces[s.index];
+        const length = s.kind === 'piece' ? s.to - s.from : s.length;
+        const titles = titlesDuring(edit.titles, s.start, s.start + length);
+        if (s.kind === 'piece') return { ...videoItem(piece.path, { from: s.from, to: s.to }), titles };
+        const before = edit.pieces[s.index - 1];
+        const previous = videoItem(before.path, { from: before.to - length, to: before.to });
+        return { ...videoItem(piece.path, { from: piece.from, to: piece.from + length }), titles, transition: { kind: s.transition, previous } };
+      });
     }
     const list = clipsForTrack().length ? clipsForTrack() : folderClips;
     return list.flatMap(c => {
@@ -548,7 +556,7 @@ const exportView = createExportView({
   timeline: () => {
     const pieces = editView.timeline().pieces;
     const edit = editView.timeline();
-    return pieces.length ? { pieces: pieces.length, seconds: pieces.reduce((sum, p) => sum + p.to - p.from, 0), music: edit.music.length, titles: edit.titles.length } : null;
+    return pieces.length ? { pieces: pieces.length, seconds: duration(edit), music: edit.music.length, titles: edit.titles.length } : null;
   },
   canHaveDials: () => sessionResults.size > 0 || clipStart != null,
   plan: (item, settings) => api.videoPlan(item, settings),

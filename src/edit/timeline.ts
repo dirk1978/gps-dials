@@ -6,6 +6,26 @@
 
 import { DEFAULT_TITLE_S, MIN_TITLE_S, TITLE_TEMPLATES, normaliseStyle, type TitleItem, type TitleStyle } from './titles.ts';
 
+/** How one piece gives way to the next. The names are ffmpeg's, which draws them in the export. */
+export type TransitionKind = 'fade' | 'fadeblack' | 'fadewhite' | 'wipeleft' | 'wiperight' | 'slideleft' | 'slideup' | 'circleopen';
+
+export const TRANSITIONS: { kind: TransitionKind; label: string }[] = [
+  { kind: 'fade', label: 'Crossfade' },
+  { kind: 'fadeblack', label: 'Dip to black' },
+  { kind: 'fadewhite', label: 'Dip to white' },
+  { kind: 'wipeleft', label: 'Wipe left' },
+  { kind: 'wiperight', label: 'Wipe right' },
+  { kind: 'slideleft', label: 'Slide left' },
+  { kind: 'slideup', label: 'Slide up' },
+  { kind: 'circleopen', label: 'Circle' },
+];
+
+export interface Transition {
+  kind: TransitionKind;
+  /** Seconds the two pieces overlap. It's held shorter if the pieces either side are short. */
+  duration: number;
+}
+
 /** A stretch of one clip. The same clip can appear many times, cut into pieces. */
 export interface Piece {
   id: string;
@@ -13,6 +33,8 @@ export interface Piece {
   /** Where the piece starts and ends in its clip, in seconds. */
   from: number;
   to: number;
+  /** How the piece before gives way to this one. None is a straight cut. */
+  transition?: Transition;
 }
 
 export interface MusicItem {
@@ -44,6 +66,9 @@ export interface Timeline {
 export const EMPTY_TIMELINE: Timeline = { pieces: [], music: [], titles: [], clipVolume: 1 };
 export const MIN_PIECE_S = 0.2;
 export const DEFAULT_FADE_S = 2;
+export const DEFAULT_TRANSITION_S = 1;
+/** A transition can take up to this share of either piece, so the ones at each end of a piece never meet. */
+const TRANSITION_SHARE = 0.5;
 
 let counter = 0;
 export function newId(prefix: string): string {
@@ -55,19 +80,28 @@ const clamp = (value: number, low: number, high: number) => Math.min(high, Math.
 export const pieceLength = (p: Piece) => p.to - p.from;
 export const musicLength = (m: MusicItem) => m.to - m.from;
 
-/** Where each piece starts on the timeline. */
+/** How long the transition into piece `index` really lasts, after holding it inside both pieces. */
+export function transitionLength(t: Timeline, index: number): number {
+  const piece = t.pieces[index];
+  if (index <= 0 || !piece?.transition) return 0;
+  const room = Math.min(pieceLength(t.pieces[index - 1]), pieceLength(piece)) * TRANSITION_SHARE;
+  return clamp(piece.transition.duration, 0, room);
+}
+
+/** Where each piece starts on the timeline. A transition overlaps it with the end of the piece before. */
 export function pieceStarts(t: Timeline): number[] {
   const starts: number[] = [];
   let at = 0;
-  for (const p of t.pieces) {
+  t.pieces.forEach((p, i) => {
+    at -= transitionLength(t, i);
     starts.push(at);
     at += pieceLength(p);
-  }
+  });
   return starts;
 }
 
 export function videoLength(t: Timeline): number {
-  return t.pieces.reduce((sum, p) => sum + pieceLength(p), 0);
+  return t.pieces.reduce((sum, p, i) => sum + pieceLength(p) - transitionLength(t, i), 0);
 }
 
 /** The finished video runs as long as the pictures. Music past the end is cut off. */
@@ -82,18 +116,62 @@ export interface Location {
   start: number;
 }
 
-/** The piece showing at a timeline time. The very end counts as the last piece's final moment. */
+/**
+ * The piece showing at a timeline time. During a transition that's the piece coming in.
+ * The very end counts as the last piece's final moment.
+ */
 export function locate(t: Timeline, time: number): Location | null {
   if (t.pieces.length === 0) return null;
   const starts = pieceStarts(t);
-  for (let i = 0; i < t.pieces.length; i++) {
-    const end = starts[i] + pieceLength(t.pieces[i]);
-    if (time < end || i === t.pieces.length - 1) {
-      const piece = t.pieces[i];
-      return { index: i, piece, start: starts[i], clipTime: clamp(piece.from + time - starts[i], piece.from, piece.to) };
-    }
-  }
-  return null;
+  let i = 0;
+  while (i + 1 < t.pieces.length && time >= starts[i + 1]) i++;
+  const piece = t.pieces[i];
+  return { index: i, piece, start: starts[i], clipTime: clamp(piece.from + time - starts[i], piece.from, piece.to) };
+}
+
+/** During a transition: the piece going out, the one coming in, and how far through it is, from 0 to 1. */
+export function blendAt(t: Timeline, time: number): { from: Location; to: Location; kind: TransitionKind; progress: number } | null {
+  const to = locate(t, time);
+  if (!to || to.index === 0) return null;
+  const length = transitionLength(t, to.index);
+  if (length <= 0 || time >= to.start + length) return null;
+  const before = t.pieces[to.index - 1];
+  const starts = pieceStarts(t);
+  const from: Location = { index: to.index - 1, piece: before, start: starts[to.index - 1], clipTime: clamp(before.from + time - starts[to.index - 1], before.from, before.to) };
+  return { from, to, kind: to.piece.transition!.kind, progress: clamp((time - to.start) / length, 0, 1) };
+}
+
+/** Sets or clears the transition into a piece. */
+export function setTransition(t: Timeline, id: string, transition: Transition | null): Timeline {
+  return {
+    ...t,
+    pieces: t.pieces.map(p => {
+      if (p.id !== id) return p;
+      const { transition: _old, ...rest } = p;
+      return transition ? { ...rest, transition: { kind: transition.kind, duration: Math.max(0, transition.duration) } } : rest;
+    }),
+  };
+}
+
+/** One part of the finished video: a stretch of one piece, or a transition between two. */
+export type Section =
+  | { kind: 'piece'; index: number; from: number; to: number; start: number }
+  | { kind: 'transition'; index: number; transition: TransitionKind; length: number; start: number };
+
+/**
+ * The finished video in the order it's made: each piece without the ends it shares with a
+ * transition, and each transition, which draws on the pieces either side of it.
+ */
+export function sections(t: Timeline): Section[] {
+  const starts = pieceStarts(t);
+  const out: Section[] = [];
+  t.pieces.forEach((p, i) => {
+    const into = transitionLength(t, i);
+    const outOf = transitionLength(t, i + 1);
+    if (into > 0) out.push({ kind: 'transition', index: i, transition: p.transition!.kind, length: into, start: starts[i] });
+    if (pieceLength(p) - into - outOf > 1e-3) out.push({ kind: 'piece', index: i, from: p.from + into, to: p.to - outOf, start: starts[i] + into });
+  });
+  return out;
 }
 
 export function addPieces(t: Timeline, added: Omit<Piece, 'id'>[], at = t.pieces.length): Timeline {
@@ -109,7 +187,9 @@ export function splitAt(t: Timeline, time: number): Timeline {
   const { piece, clipTime, index } = at;
   if (clipTime - piece.from < MIN_PIECE_S || piece.to - clipTime < MIN_PIECE_S) return t;
   const pieces = [...t.pieces];
-  pieces.splice(index, 1, { ...piece, to: clipTime }, { ...piece, id: newId('p'), from: clipTime });
+  // The new second half starts with a straight cut, as the cut is new.
+  const { transition: _kept, ...after } = piece;
+  pieces.splice(index, 1, { ...piece, to: clipTime }, { ...after, id: newId('p'), from: clipTime });
   return { ...t, pieces };
 }
 
@@ -221,7 +301,11 @@ export function normaliseTimeline(raw: unknown): Timeline {
   const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
   const pieces = (Array.isArray(t.pieces) ? t.pieces : [])
     .filter(p => p && typeof p.path === 'string' && finite(p.from) && finite(p.to) && p.to - p.from > 0)
-    .map(p => ({ id: String(p.id || newId('p')), path: p.path, from: Math.max(0, p.from), to: p.to }));
+    .map(p => {
+      const piece: Piece = { id: String(p.id || newId('p')), path: p.path, from: Math.max(0, p.from), to: p.to };
+      const known = TRANSITIONS.some(x => x.kind === p.transition?.kind);
+      return known && finite(p.transition?.duration) ? { ...piece, transition: { kind: p.transition!.kind, duration: Math.max(0, p.transition!.duration) } } : piece;
+    });
   const music = (Array.isArray(t.music) ? t.music : [])
     .filter(m => m && typeof m.path === 'string' && finite(m.duration) && m.duration > 0)
     .map(m => tidyMusic({

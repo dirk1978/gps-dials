@@ -112,6 +112,8 @@ export async function renderBatch(workerPath: string, batch: OverlayBatch, repor
 export interface VideoItem {
   /** Titles over this stretch, from the Edit tab. */
   titles?: VideoJob['titles'];
+  /** Makes this stretch a transition from the end of another piece. */
+  transition?: VideoJob['transition'];
   clip: string;
   clipStart: number | null;
   from: number;

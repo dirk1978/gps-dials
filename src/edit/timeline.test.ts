@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { audibleMusic, mixArgs } from './mix.ts';
 import {
   EMPTY_TIMELINE, MIN_PIECE_S, addMusic, addPieces, changeMusic, duration, locate, movePiece, musicGain, normaliseTimeline,
-  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle,
+  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, blendAt, sections, setTransition, transitionLength,
 } from './timeline.ts';
 
 const three = (): Timeline => addPieces(EMPTY_TIMELINE, [
@@ -138,4 +138,54 @@ test('a saved project without titles still opens, and broken titles are dropped'
   assert.equal(kept.length, 1);
   assert.equal(kept[0].style.place, 'centre');
   assert.equal(typeof kept[0].style.size, 'number');
+});
+
+test('a transition overlaps two pieces and shortens the timeline by its length', () => {
+  let t = three();
+  t = setTransition(t, t.pieces[1].id, { kind: 'fade', duration: 1 });
+  assert.equal(transitionLength(t, 1), 1);
+  assert.deepEqual(pieceStarts(t), [0, 9, 12]);
+  assert.equal(duration(t), 14);
+  const blend = blendAt(t, 9.5)!;
+  assert.deepEqual([blend.from.piece.path, blend.to.piece.path, blend.kind, blend.progress], ['a.mp4', 'b.mp4', 'fade', 0.5]);
+  assert.deepEqual([blend.from.clipTime, blend.to.clipTime], [9.5, 5.5]);
+  assert.equal(blendAt(t, 10.5), null);
+  assert.equal(locate(t, 9.5)!.piece.path, 'b.mp4', 'the piece coming in is the one shown');
+});
+
+test('a transition is held inside short pieces, and the first piece has none', () => {
+  let t = three();
+  t = setTransition(t, t.pieces[2].id, { kind: 'wipeleft', duration: 5 });
+  assert.equal(transitionLength(t, 2), 1, 'half the shorter piece');
+  t = setTransition(t, t.pieces[0].id, { kind: 'fade', duration: 1 });
+  assert.equal(transitionLength(t, 0), 0);
+  t = setTransition(t, t.pieces[2].id, null);
+  assert.equal(t.pieces[2].transition, undefined);
+});
+
+test('the export is made of pieces and the transitions between them, in order, with nothing lost', () => {
+  let t = three();
+  t = setTransition(t, t.pieces[1].id, { kind: 'fadeblack', duration: 1 });
+  t = setTransition(t, t.pieces[2].id, { kind: 'slideleft', duration: 0.5 });
+  const parts = sections(t);
+  assert.deepEqual(parts.map(s => s.kind === 'piece' ? ['piece', s.index, s.from, s.to, s.start] : ['transition', s.index, s.transition, s.length, s.start]), [
+    ['piece', 0, 0, 9, 0],
+    ['transition', 1, 'fadeblack', 1, 9],
+    ['piece', 1, 6, 7.5, 10],
+    ['transition', 2, 'slideleft', 0.5, 11.5],
+    ['piece', 2, 2.5, 4, 12],
+  ]);
+  const total = parts.reduce((sum, s) => sum + (s.kind === 'piece' ? s.to - s.from : s.length), 0);
+  assert.equal(total, duration(t));
+});
+
+test('splitting a piece keeps its transition on the first half, and saved transitions load', () => {
+  let t = three();
+  t = setTransition(t, t.pieces[1].id, { kind: 'fade', duration: 1 });
+  t = splitAt(t, 10.5);
+  assert.equal(t.pieces[1].transition?.kind, 'fade');
+  assert.equal(t.pieces[2].transition, undefined);
+  const loaded = normaliseTimeline(JSON.parse(JSON.stringify(t)));
+  assert.equal(loaded.pieces[1].transition?.kind, 'fade');
+  assert.equal(normaliseTimeline({ pieces: [{ path: 'a', from: 0, to: 1, transition: { kind: 'spin', duration: 1 } }] }).pieces[0].transition, undefined);
 });

@@ -4,17 +4,20 @@ import { mkdirSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import type { Writable } from 'node:stream';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
+import type { TransitionKind } from '../edit/timeline.ts';
 import { drawTitle, titleBounds, type Picture, type TitleCtx, type TitleItem } from '../edit/titles.ts';
 import type { TrackColumns } from '../sync/timeline.ts';
 import { isUpsideDown } from '../sync/orientation.ts';
 import { drawFrame, type Ctx } from './draw.ts';
 import { DEFAULT_UPDATE_HZ, clipGeometry, overlayFrame, registerFonts } from './export.ts';
 import type { Template } from './template.ts';
-import { videoFilter, type Size, type VideoSettings } from './video-settings.ts';
+import { pictureChain, type Size, type VideoSettings } from './video-settings.ts';
 
 const AUDIO_ARGS = ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2'];
+const SAME_SOUND = 'aresample=48000,aformat=channel_layouts=stereo';
 
-export interface VideoJob {
+/** A stretch of one clip, and how to show it. */
+export interface Source {
   clip: string;
   /** On the track's clock. Null for a clip that hasn't been synced, which gets no dials. */
   clipStart: number | null;
@@ -22,6 +25,9 @@ export interface VideoJob {
   to: number;
   manualRotation: number;
   autoRotate: boolean;
+}
+
+export interface VideoJob extends Source {
   track: TrackColumns | null;
   template: Template;
   settings: VideoSettings;
@@ -32,6 +38,11 @@ export interface VideoJob {
   mapToken?: string;
   /** Titles showing during this stretch: where each starts in it, how far into the title that is, and for how long. */
   titles?: { item: TitleItem; offset: number; into: number; length: number }[];
+  /**
+   * Makes this a transition: \`previous\` is the end of the piece going out, the same length as this
+   * stretch, which is the start of the piece coming in.
+   */
+  transition?: { kind: TransitionKind; previous: Source };
 }
 
 const framesPerSecond = (fps: string) => {
@@ -52,67 +63,116 @@ function hasAudio(clip: string): boolean {
   return execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', clip]).toString().trim() !== '';
 }
 
-/** Renders one stretch of one clip, with its dials drawn on, into a finished file. */
+/** A frame stream ffmpeg reads from us, and how to draw each frame of it. */
+interface Feed {
+  width: number;
+  height: number;
+  frames: number;
+  draw(ctx: ReturnType<ReturnType<typeof createCanvas>['getContext']>, i: number): void;
+}
+
+/**
+ * Renders one stretch of one clip, or a transition between two, with dials and titles drawn on,
+ * into a finished file.
+ */
 export async function renderVideo(job: VideoJob, onProgress: (fraction: number) => void = () => {}, signal?: AbortSignal): Promise<{ missingTiles: number }> {
-  const { clip, from, to, size, fps, settings } = job;
-  const duration = to - from;
-  const rotation = (job.manualRotation + (job.autoRotate && await isUpsideDown(clip) ? 180 : 0)) % 360;
-  const withDials = settings.dials && job.track != null && job.clipStart != null;
-  const prepared = withDials
-    ? await overlayFrame({ clip, clipStart: job.clipStart!, track: job.track!, template: job.template, mapToken: job.mapToken }, size.width, size.height, clipGeometry(clip).duration)
-    : null;
+  const { size, fps, settings } = job;
+  const duration = job.to - job.from;
+  const rate = framesPerSecond(fps);
+  // The piece coming in first, then the one going out, if this is a transition.
+  const sources: Source[] = job.transition ? [job, job.transition.previous] : [job];
+
+  const inputs: string[] = [];
+  const feeds: Feed[] = [];
+  let missingTiles = 0;
+  for (const source of sources) inputs.push('-hwaccel', 'auto', '-ss', String(source.from), '-t', String(duration), '-i', source.clip);
+  let next = sources.length;
+  /** Adds a frame stream as the next input, and returns its input number. */
+  const addFeed = (feed: Feed, rateArg: string, offset = 0): number => {
+    const fd = feeds.length === 0 ? '-' : `pipe:${2 + feeds.length}`;
+    if (offset > 0) inputs.push('-itsoffset', String(offset));
+    inputs.push('-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${feed.width}x${feed.height}`, '-framerate', rateArg, '-i', fd);
+    feeds.push(feed);
+    return next++;
+  };
+
+  const chains: string[] = [];
+  for (const [s, source] of sources.entries()) {
+    const rotation = (source.manualRotation + (source.autoRotate && await isUpsideDown(source.clip) ? 180 : 0)) % 360;
+    let dials: number | null = null;
+    if (settings.dials && job.track != null && source.clipStart != null) {
+      const prepared = await overlayFrame({ clip: source.clip, clipStart: source.clipStart, track: job.track, template: job.template, mapToken: job.mapToken }, size.width, size.height, clipGeometry(source.clip).duration);
+      missingTiles += prepared.missing;
+      const start = source.clipStart + source.from;
+      dials = addFeed({
+        width: size.width, height: size.height, frames: Math.ceil(duration * DEFAULT_UPDATE_HZ),
+        draw: (ctx, i) => drawFrame(ctx as unknown as Ctx, prepared.frame, start + i / DEFAULT_UPDATE_HZ),
+      }, String(DEFAULT_UPDATE_HZ));
+    }
+    chains.push(pictureChain(s, dials, s === 0 ? 'incoming' : 'outgoing', size, fps, rotation, settings.cropX, settings.cropY));
+  }
+  let shown = '[incoming]';
+  if (job.transition) {
+    chains.push(`[outgoing][incoming]xfade=transition=${job.transition.kind}:duration=${duration}:offset=0,format=yuv420p[mixed]`);
+    shown = '[mixed]';
+  }
 
   // Each title is drawn only over the part of the frame it moves through, at the full frame rate, so its motion is smooth.
-  const rate = framesPerSecond(fps);
   if (job.titles?.length) registerFonts();
   const measure = createCanvas(16, 16).getContext('2d') as unknown as TitleCtx;
-  const titles = await Promise.all((job.titles ?? []).map(async part => {
+  for (const [k, part] of (job.titles ?? []).entries()) {
     const logo = await picture(part.item.style.logo);
-    return { ...part, logo, box: titleBounds(measure, part.item, size.width, size.height, logo) };
-  }));
-
-  const inputs = ['-hwaccel', 'auto', '-ss', String(from), '-t', String(duration), '-i', clip];
-  let next = 1;
-  if (prepared) {
-    inputs.push('-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${size.width}x${size.height}`, '-framerate', String(DEFAULT_UPDATE_HZ), '-i', '-');
-    next++;
+    const box = titleBounds(measure, part.item, size.width, size.height, logo);
+    const input = addFeed({
+      width: box.w, height: box.h, frames: Math.ceil(part.length * rate),
+      draw: (ctx, i) => {
+        ctx.save();
+        ctx.translate(-box.x, -box.y);
+        drawTitle(ctx as unknown as TitleCtx, part.item, size.width, size.height, part.into + i / rate, logo);
+        ctx.restore();
+      },
+    }, fps, part.offset);
+    const titled = `[titled${k}]`;
+    chains.push(`${shown}[${input}:v]overlay=${box.x}:${box.y}:eof_action=pass${titled}`);
+    shown = titled;
   }
-  const titleInputs = titles.map((t, k) => {
-    inputs.push('-itsoffset', String(t.offset), '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${t.box.w}x${t.box.h}`, '-framerate', fps, '-i', `pipe:${3 + k}`);
-    return next++;
-  });
+  chains.push(`${shown}null[out]`);
+
   // Joined clips must all match, so a silent clip still needs a sound track.
-  const sound = settings.audio && hasAudio(clip);
-  const silent = settings.audio && !sound;
-  if (silent) inputs.push('-f', 'lavfi', '-t', String(duration), '-i', 'anullsrc=r=48000:cl=stereo');
-  const audio = sound ? ['-map', '0:a:0', ...AUDIO_ARGS] : silent ? ['-map', `${next}:a`, ...AUDIO_ARGS] : ['-an'];
-  let filter = videoFilter(size, fps, rotation, settings.cropX, settings.cropY, prepared != null);
-  if (titles.length) {
-    filter = filter.replace(/\[out\]$/, '[titled0]');
-    titles.forEach((t, k) => {
-      const into = `[titled${k}]`;
-      const out = k === titles.length - 1 ? '[out]' : `[titled${k + 1}]`;
-      filter += `;${into}[${titleInputs[k]}:v]overlay=${t.box.x}:${t.box.y}:eof_action=pass${out}`;
+  const audio: string[] = [];
+  if (settings.audio) {
+    const silent = sources.map(source => {
+      if (hasAudio(source.clip)) return null;
+      inputs.push('-f', 'lavfi', '-t', String(duration), '-i', 'anullsrc=r=48000:cl=stereo');
+      return next++;
     });
+    const label = (s: number) => (silent[s] != null ? `[${silent[s]}:a]` : `[${s}:a:0]`);
+    if (job.transition) {
+      chains.push(`${label(1)}${SAME_SOUND}[a0];${label(0)}${SAME_SOUND}[a1];[a0][a1]acrossfade=d=${duration}[aout]`);
+      audio.push('-map', '[aout]', ...AUDIO_ARGS);
+    } else {
+      audio.push('-map', silent[0] != null ? `${silent[0]}:a` : '0:a:0', ...AUDIO_ARGS);
+    }
+  } else {
+    audio.push('-an');
   }
 
   mkdirSync(dirname(job.outPath), { recursive: true });
   const partial = `${job.outPath}.part.mp4`;
   const ffmpeg = spawn('ffmpeg', [
     '-v', 'error', '-y', '-nostats', '-progress', 'pipe:1', ...inputs,
-    '-filter_complex', filter,
+    '-filter_complex', chains.join(';'),
     '-map', '[out]', ...audio, ...job.encoderArgs, '-t', String(duration), '-movflags', '+faststart', partial,
-  ], { stdio: [prepared ? 'pipe' : 'ignore', 'pipe', 'pipe', ...titles.map(() => 'pipe' as const)] });
-  const titlePipes = titles.map((_, k) => ffmpeg.stdio[3 + k] as Writable);
-  for (const pipe of titlePipes) pipe.on('error', () => {});
+  ], { stdio: [feeds.length ? 'pipe' : 'ignore', 'pipe', 'pipe', ...feeds.slice(1).map(() => 'pipe' as const)] });
+  const pipes = feeds.map((_, k) => (k === 0 ? ffmpeg.stdin! : ffmpeg.stdio[2 + k] as Writable));
+  // ffmpeg stops reading once it has enough, which isn't an error here.
+  for (const pipe of pipes) pipe.on('error', () => {});
   let errors = '';
   ffmpeg.stderr!.on('data', d => { errors += d; });
   ffmpeg.stdout!.on('data', chunk => {
     const made = /out_time_us=(\d+)/.exec(String(chunk));
     if (made) onProgress(Math.min(1, Number(made[1]) / 1e6 / duration));
   });
-  // ffmpeg stops reading once it has enough, which isn't an error here.
-  ffmpeg.stdin?.on('error', () => {});
   const finished = new Promise<number>((resolve, reject) => {
     ffmpeg.on('error', reject);
     ffmpeg.on('close', code => resolve(code ?? 1));
@@ -121,14 +181,14 @@ export async function renderVideo(job: VideoJob, onProgress: (fraction: number) 
   signal?.addEventListener('abort', cancel);
 
   /** Feeds frames to one of ffmpeg's inputs as fast as it takes them. Every input is fed at once, as ffmpeg reads them side by side. */
-  const feed = async (pipe: Writable, frames: number, width: number, height: number, draw: (ctx: ReturnType<ReturnType<typeof createCanvas>['getContext']>, i: number) => void) => {
-    const canvas = createCanvas(width, height);
+  const run = async (pipe: Writable, feed: Feed) => {
+    const canvas = createCanvas(feed.width, feed.height);
     const ctx = canvas.getContext('2d');
-    for (let i = 0; i < frames && ffmpeg.exitCode == null; i++) {
+    for (let i = 0; i < feed.frames && ffmpeg.exitCode == null; i++) {
       if (signal?.aborted) throw new Error('Cancelled');
-      ctx.clearRect(0, 0, width, height);
-      draw(ctx, i);
-      const pixels = ctx.getImageData(0, 0, width, height).data;
+      ctx.clearRect(0, 0, feed.width, feed.height);
+      feed.draw(ctx, i);
+      const pixels = ctx.getImageData(0, 0, feed.width, feed.height).data;
       if (!pipe.write(Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength))) {
         await Promise.race([once(pipe, 'drain'), finished]);
       }
@@ -137,17 +197,7 @@ export async function renderVideo(job: VideoJob, onProgress: (fraction: number) 
   };
 
   try {
-    await Promise.all([
-      prepared ? feed(ffmpeg.stdin!, Math.ceil(duration * DEFAULT_UPDATE_HZ), size.width, size.height, (ctx, i) => {
-        drawFrame(ctx as unknown as Ctx, prepared.frame, job.clipStart! + from + i / DEFAULT_UPDATE_HZ);
-      }) : null,
-      ...titles.map((t, k) => feed(titlePipes[k], Math.ceil(t.length * rate), t.box.w, t.box.h, (ctx, i) => {
-        ctx.save();
-        ctx.translate(-t.box.x, -t.box.y);
-        drawTitle(ctx as unknown as TitleCtx, t.item, size.width, size.height, t.into + i / rate, t.logo);
-        ctx.restore();
-      })),
-    ]);
+    await Promise.all(feeds.map((feed, k) => run(pipes[k], feed)));
     const code = await finished;
     if (signal?.aborted) throw new Error('Cancelled');
     if (code !== 0) throw new Error(errors.trim() || `ffmpeg exited with ${code}`);
@@ -166,5 +216,5 @@ export async function renderVideo(job: VideoJob, onProgress: (fraction: number) 
   } finally {
     signal?.removeEventListener('abort', cancel);
   }
-  return { missingTiles: prepared?.missing ?? 0 };
+  return { missingTiles };
 }

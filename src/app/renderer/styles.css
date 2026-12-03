@@ -522,6 +522,7 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 .edit-player { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
 .edit-player .buttons { display: flex; align-items: center; gap: 8px; padding: 8px 12px; flex-wrap: wrap; }
 .edit-player .time { font-variant-numeric: tabular-nums; color: var(--muted); }
+.edit-layer { position: absolute; inset: 0; overflow: hidden; }
 #edit-stage video { opacity: 0; }
 #edit-stage video.showing { opacity: 1; }
 #edit-stage .empty[hidden] { display: none; }
@@ -572,6 +573,9 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 .edit-lane.video { height: 64px; }
 .edit-lane.music { height: 40px; }
 .edit-lane.titles { height: 30px; margin-top: 4px; }
+.edit-cut { position: absolute; top: 18px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: rgba(13, 17, 27, 0.75); border: 1px dashed rgba(255, 255, 255, 0.45); color: var(--text); font-size: 13px; cursor: pointer; z-index: 2; }
+.edit-cut.has { border-style: solid; border-color: var(--accent); background: rgba(255, 154, 61, 0.35); }
+.edit-cut.selected { outline: 2px solid var(--accent); }
 .edit-title { position: absolute; top: 3px; bottom: 3px; display: flex; align-items: center; padding: 0 8px; border-radius: 6px; background: linear-gradient(180deg, #4b3a6e, #34284f); border: 1px solid var(--title-accent, #b48cff); overflow: hidden; cursor: grab; }
 .edit-title.selected { outline: 2px solid var(--accent); outline-offset: -1px; z-index: 1; }
 #edit-titles { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
