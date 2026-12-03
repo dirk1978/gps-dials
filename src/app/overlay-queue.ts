@@ -1,7 +1,10 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
 import { utilityProcess, type UtilityProcess } from 'electron';
+import { mixArgs } from '../edit/mix.ts';
+import type { MusicItem } from '../edit/timeline.ts';
 import { bestVideoEncoder, encoderArgs } from '../overlay/encoders.ts';
 import { clipGeometry } from '../overlay/export.ts';
 import { FORMAT_EXTENSIONS, type OverlayFormat } from '../overlay/formats.ts';
@@ -122,6 +125,9 @@ export interface VideoBatch {
   /** The finished file, or the folder for one file per clip. */
   outPath: string;
   mapToken?: string;
+  /** From the Edit tab: music laid under the joined video, and how loud the clips' own sound is. */
+  music?: MusicItem[];
+  clipVolume?: number;
 }
 
 function sourceKbps(clip: string): number {
@@ -139,11 +145,14 @@ export function planVideo(item: VideoItem, settings: VideoSettings) {
   return { ...size, fps: outputFps(source.fps, settings), kbps, encoder: encoder.name, encoderArgs: encoderArgs(encoder, kbps) };
 }
 
-function joinParts(parts: string[], outPath: string): void {
+/** Joining and mixing copy gigabytes at 4K, so they run without holding up the window. */
+const ffmpeg = (args: string[]) => promisify(execFile)('ffmpeg', args, { maxBuffer: 16 * 1024 * 1024 });
+
+async function joinParts(parts: string[], outPath: string): Promise<void> {
   const list = `${outPath}.parts.txt`;
   writeFileSync(list, parts.map(p => `file '${p.replaceAll("'", "'\\''")}'`).join('\n'));
   try {
-    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', outPath]);
+    await ffmpeg(['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', outPath]);
   } finally {
     rmSync(list, { force: true });
   }
@@ -154,7 +163,8 @@ export async function exportVideo(workerPath: string, batch: VideoBatch, report:
   cancelled = false;
   missingTiles = 0;
   const plan = planVideo(batch.items[0], batch.settings);
-  const joined = batch.settings.join && batch.items.length > 1;
+  const mixing = batch.settings.join && batch.music != null && (batch.music.length > 0 || (batch.clipVolume ?? 1) < 1);
+  const joined = batch.settings.join && (batch.items.length > 1 || mixing);
   const partsDir = `${batch.outPath}.parts`;
   const pathFor = (item: VideoItem, i: number) => {
     if (joined) return join(partsDir, `${String(i).padStart(4, '0')}.mp4`);
@@ -190,7 +200,28 @@ export async function exportVideo(workerPath: string, batch: VideoBatch, report:
   mkdirSync(joined ? partsDir : dirname(parts[0]), { recursive: true });
   try {
     await Promise.all(Array.from({ length: VIDEO_PARALLEL }, lane));
-    if (joined && !cancelled && failed === 0) joinParts(parts, batch.outPath);
+    if (joined && !cancelled && failed === 0) {
+      if (!mixing) await joinParts(parts, batch.outPath);
+      else {
+        // Joined first without the music, then the music is mixed in while the picture is copied as it is.
+        const silent = join(partsDir, 'joined.mp4');
+        await joinParts(parts, silent);
+        const partial = `${batch.outPath}.part.mp4`;
+        try {
+          await ffmpeg(mixArgs({
+            input: silent,
+            hasAudio: batch.settings.audio,
+            clipVolume: batch.clipVolume ?? 1,
+            music: batch.music!,
+            duration: batch.items.reduce((sum, i) => sum + i.to - i.from, 0),
+            output: partial,
+          }));
+          renameSync(partial, batch.outPath);
+        } finally {
+          rmSync(partial, { force: true });
+        }
+      }
+    }
   } finally {
     if (joined) rmSync(partsDir, { recursive: true, force: true });
   }

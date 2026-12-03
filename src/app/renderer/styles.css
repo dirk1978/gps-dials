@@ -501,3 +501,110 @@ dialog input {
 
 .hint { margin-top: 6px; font-size: 12px; }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Edit tab */
+body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr; }
+.edit {
+  display: grid;
+  grid-template-columns: 250px 1fr 280px;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 10px;
+  min-height: 0;
+}
+.edit[hidden] { display: none; }
+.edit > aside, .edit-player, .edit-timeline-panel {
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow: hidden;
+}
+.edit-player { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.edit-player .buttons { display: flex; align-items: center; gap: 8px; padding: 8px 12px; flex-wrap: wrap; }
+.edit-player .time { font-variant-numeric: tabular-nums; color: var(--muted); }
+#edit-stage video { opacity: 0; }
+#edit-stage video.showing { opacity: 1; }
+#edit-stage .empty[hidden] { display: none; }
+
+.edit-bin-panel { display: flex; flex-direction: column; }
+.edit-bin-tools { padding: 0 12px; display: flex; gap: 6px; flex-wrap: wrap; }
+.edit-bin-hint { padding: 6px 12px 0; margin: 0; }
+.edit-bin { list-style: none; margin: 8px 0 0; padding: 0 8px 10px; overflow-y: auto; flex: 1; }
+.edit-bin li {
+  display: grid;
+  grid-template-columns: 62px 1fr auto;
+  gap: 2px 8px;
+  padding: 6px 8px 6px 12px;
+  margin-bottom: 4px;
+  border-radius: 8px;
+  background: var(--card);
+  border-left: 4px solid hsl(var(--hue) 70% 55%);
+  cursor: grab;
+  user-select: none;
+}
+.edit-bin li:hover, .edit-bin li:focus-visible { background: var(--card-hover); outline: none; }
+.bin-time { font-variant-numeric: tabular-nums; }
+.bin-length { color: var(--muted); font-variant-numeric: tabular-nums; }
+.bin-name { grid-column: 1 / -1; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bin-used { grid-row: 1; grid-column: 3; justify-self: end; font-size: 11px; color: var(--good); }
+
+.edit-inspector { display: flex; flex-direction: column; gap: 8px; padding: 0 14px 14px; overflow-y: auto; }
+.edit-inspector h2 { padding-left: 0; padding-right: 0; }
+.edit-inspector label:not(.check) { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 12px; }
+.edit-inspector input[type="number"] { width: 100%; }
+.edit-inspector [hidden] { display: none !important; }
+.edit-inspector > div { display: flex; flex-direction: column; gap: 8px; }
+.edit-slider span { color: var(--text); }
+.edit-name { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.edit-keys { padding-left: 16px; margin: 0; }
+.edit-keys li { margin-bottom: 3px; }
+
+.edit-timeline-panel { grid-column: 1 / -1; display: flex; flex-direction: column; }
+.edit-timeline-tools { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.edit-timeline-tools [hidden] { display: none; }
+.edit-zoom { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.edit-zoom input { width: 160px; }
+.edit-timeline { overflow-x: auto; overflow-y: hidden; }
+.edit-lanes { position: relative; min-width: 100%; padding-bottom: 6px; touch-action: none; user-select: none; }
+.edit-ruler { position: relative; height: 22px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.edit-tick { position: absolute; top: 0; bottom: 0; padding: 3px 0 0 4px; border-left: 1px solid var(--line); color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.edit-lane { position: relative; margin-top: 6px; background: rgba(255, 255, 255, 0.03); }
+.edit-lane.video { height: 64px; }
+.edit-lane.music { height: 40px; }
+.lane-hint { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 12px; pointer-events: none; }
+.lane-hint[hidden] { display: none; }
+
+.edit-piece, .edit-music {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 4px 8px;
+  overflow: hidden;
+  border-radius: 6px;
+  cursor: grab;
+}
+.edit-piece {
+  background: linear-gradient(180deg, hsl(var(--hue) 55% 38%), hsl(var(--hue) 55% 26%));
+  border: 1px solid hsl(var(--hue) 60% 55% / 0.7);
+}
+.edit-piece.waiting { background-image: repeating-linear-gradient(135deg, transparent 0 8px, rgba(0, 0, 0, 0.25) 8px 16px), linear-gradient(180deg, hsl(var(--hue) 30% 32%), hsl(var(--hue) 30% 22%)); }
+.edit-piece.dragging { opacity: 0.45; }
+.edit-music { background: linear-gradient(180deg, #2c6e63, #1e4e47); border: 1px solid rgba(79, 214, 180, 0.6); }
+.edit-piece.selected, .edit-music.selected { outline: 2px solid var(--accent); outline-offset: -1px; z-index: 1; }
+.edit-label, .edit-length { position: relative; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.edit-length { color: rgba(255, 255, 255, 0.7); font-variant-numeric: tabular-nums; }
+.edit-edge { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 2; }
+.edit-edge.from { left: 0; }
+.edit-edge.to { right: 0; }
+.edit-edge:hover { background: rgba(255, 154, 61, 0.5); }
+.edit-fade { position: absolute; top: 0; bottom: 0; pointer-events: none; }
+.edit-fade.in { left: 0; background: linear-gradient(to top right, rgba(0, 0, 0, 0.45) 50%, transparent 50%); }
+.edit-fade.out { right: 0; background: linear-gradient(to top left, rgba(0, 0, 0, 0.45) 50%, transparent 50%); }
+.edit-end { position: absolute; top: -6px; bottom: -6px; width: 0; border-left: 2px dashed rgba(255, 255, 255, 0.25); pointer-events: none; }
+.edit-drop { position: absolute; top: 22px; height: 76px; width: 3px; margin-left: -1px; background: var(--accent); border-radius: 2px; pointer-events: none; z-index: 3; }
+.edit-drop[hidden] { display: none; }
+.edit-playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent-end); pointer-events: none; z-index: 4; }
+.edit-playhead::before { content: ""; position: absolute; top: 0; left: -5px; border: 6px solid transparent; border-top: 8px solid var(--accent-end); }

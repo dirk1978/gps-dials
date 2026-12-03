@@ -1,0 +1,920 @@
+import {
+  EMPTY_TIMELINE, addMusic, addPieces, changeMusic, duration, locate, movePiece, musicGain, musicLength,
+  pieceLength, pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type MusicItem, type Piece, type Timeline,
+} from '../../edit/timeline.ts';
+
+export interface BinClip {
+  path: string;
+  name: string;
+  duration: number;
+  clockTime: number;
+}
+
+/** What the player needs to show a clip: its preview copy and which way up it goes. */
+export interface PreviewClip {
+  url: string;
+  fps: number;
+  duration: number;
+  rotation: number;
+}
+
+export interface AudioFile {
+  path: string;
+  name: string;
+  duration: number;
+  url: string;
+}
+
+export interface EditHost {
+  clips(): BinClip[];
+  preview(path: string): Promise<PreviewClip>;
+  loadAudio(path: string): Promise<AudioFile>;
+  pickAudio(): Promise<string | null>;
+  pathForFile(file: File): string;
+  onProxyProgress(listener: (fraction: number, clip: string) => void): void;
+  edited(): void;
+  status(text: string): void;
+  clock(seconds: number, tenths?: boolean): string;
+}
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const CLIP_TYPE = 'application/x-gpsdials-clip';
+const AUDIO_FILE = /\.(mp3|m4a|aac|wav|flac|ogg|opus)$/i;
+const DRAG_START_PX = 4;
+const EDGE_PX = 8;
+const MIN_PPS = 0.5;
+const MAX_PPS = 400;
+/** Music further out of step with the picture than this is put back in step. */
+const MUSIC_DRIFT_S = 0.15;
+const HISTORY_LIMIT = 200;
+const TICK_STEPS = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200];
+
+const nameOf = (path: string) => path.split(/[\\/]/).pop()!;
+const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+
+/** Each clip keeps one colour wherever its pieces end up. */
+function hue(path: string): number {
+  let h = 0;
+  for (const c of path) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return h;
+}
+
+type Drag =
+  | { kind: 'piece-move'; id: string; startX: number; moved: boolean; base: Timeline }
+  | { kind: 'piece-trim'; id: string; edge: 'from' | 'to'; startX: number; base: Timeline; original: number }
+  | { kind: 'music-move'; id: string; startX: number; moved: boolean; base: Timeline; original: number }
+  | { kind: 'music-trim'; id: string; edge: 'from' | 'to'; base: Timeline }
+  | { kind: 'seek' };
+
+export function createEditView(host: EditHost) {
+  let timeline: Timeline = { ...EMPTY_TIMELINE };
+  let past: Timeline[] = [];
+  let future: Timeline[] = [];
+  let selected: string | null = null;
+  let time = 0;
+  let playing = false;
+  let visible = false;
+  /** Pixels per second on the timeline. */
+  let pps = 10;
+  let fitted = false;
+  let drag: Drag | null = null;
+  let dropIndex: number | null = null;
+
+  const videoHint = $('edit-video-hint');
+  const musicHint = $('edit-music-hint');
+  const players = [$<HTMLVideoElement>('edit-video-a'), $<HTMLVideoElement>('edit-video-b')];
+  let active = 0;
+  /** The piece the active player is showing while playing. */
+  let playingIndex = -1;
+  const previews = new Map<string, PreviewClip>();
+  const preparing = new Map<string, Promise<PreviewClip | null>>();
+  let queue: Promise<unknown> = Promise.resolve();
+  const sounds = new Map<string, HTMLAudioElement>();
+  const audioUrls = new Map<string, string>();
+
+  // ---- History ----
+
+  function commit(next: Timeline, base = timeline): void {
+    past = [...past.slice(-HISTORY_LIMIT + 1), base];
+    future = [];
+    timeline = next;
+    changed();
+  }
+
+  function changed(): void {
+    // The pieces may have moved under the player, so it starts again from where it is.
+    if (playing) pause();
+    time = clamp(time, 0, duration(timeline));
+    if (selected && !timeline.pieces.some(p => p.id === selected) && !timeline.music.some(m => m.id === selected)) selected = null;
+    host.edited();
+    prepareAll();
+    syncSounds();
+    renderBin();
+    render();
+    void showFrame();
+  }
+
+  function undo(): void {
+    const previous = past.pop();
+    if (!previous) return;
+    future.push(timeline);
+    timeline = previous;
+    changed();
+  }
+
+  function redo(): void {
+    const next = future.pop();
+    if (!next) return;
+    past.push(timeline);
+    timeline = next;
+    changed();
+  }
+
+  // ---- Previews ----
+
+  /** Builds previews one at a time, so adding a whole day doesn't start dozens of encodes at once. */
+  function prepare(path: string): Promise<PreviewClip | null> {
+    const known = previews.get(path);
+    if (known) return Promise.resolve(known);
+    const running = preparing.get(path);
+    if (running) return running;
+    const job = queue.then(() => host.preview(path)).then(p => {
+      previews.set(path, p);
+      return p;
+    }, error => {
+      host.status(`Couldn't prepare ${nameOf(path)}: ${(error as Error).message ?? error}`);
+      return null;
+    }).finally(() => {
+      preparing.delete(path);
+      renderPreparing();
+      render();
+    });
+    queue = job;
+    preparing.set(path, job);
+    renderPreparing();
+    return job;
+  }
+
+  function prepareAll(): void {
+    for (const p of timeline.pieces) void prepare(p.path);
+  }
+
+  function renderPreparing(): void {
+    const waiting = new Set(timeline.pieces.map(p => p.path).filter(path => !previews.has(path)));
+    $('edit-preparing').hidden = waiting.size === 0;
+    $('edit-preparing').textContent = waiting.size ? `Preparing previews for ${waiting.size} clip${waiting.size === 1 ? '' : 's'}. You can keep editing.` : '';
+  }
+
+  host.onProxyProgress((fraction, path) => {
+    if (!visible || !preparing.has(path)) return;
+    $('edit-preparing').textContent = `Preparing a preview of ${nameOf(path)} (${(fraction * 100).toFixed(0)}%). You can keep editing.`;
+  });
+
+  // ---- Player ----
+
+  function orient(player: HTMLVideoElement, rotation: number): void {
+    const stage = $('edit-stage');
+    const sideways = rotation % 180 !== 0;
+    player.style.width = sideways ? `${stage.clientHeight}px` : '';
+    player.style.height = sideways ? `${stage.clientWidth}px` : '';
+    player.style.transform = `translate(-50%, -50%) rotate(${rotation}deg)`;
+  }
+
+  /** Puts a piece into a player, ready at a point in its clip. */
+  function load(player: HTMLVideoElement, piece: Piece, clipTime: number): boolean {
+    const preview = previews.get(piece.path);
+    if (!preview) return false;
+    if (player.dataset.path !== piece.path) {
+      player.src = preview.url;
+      player.dataset.path = piece.path;
+    }
+    orient(player, preview.rotation);
+    player.dataset.piece = piece.id;
+    player.volume = timeline.clipVolume;
+    player.currentTime = clipTime;
+    return true;
+  }
+
+  function showPlayer(index: number): void {
+    active = index;
+    players.forEach((p, i) => { p.classList.toggle('showing', i === index); });
+  }
+
+  async function showFrame(): Promise<void> {
+    const at = locate(timeline, time);
+    $('edit-empty').hidden = at != null;
+    renderTime();
+    if (!at) {
+      players.forEach(p => { p.classList.remove('showing'); });
+      return;
+    }
+    if (!load(players[active], at.piece, at.clipTime)) {
+      players.forEach(p => { p.classList.remove('showing'); });
+      $('edit-waiting').hidden = false;
+      const wanted = time;
+      await prepare(at.piece.path);
+      if (time === wanted && !playing) void showFrame();
+      return;
+    }
+    $('edit-waiting').hidden = true;
+    showPlayer(active);
+  }
+
+  function seek(to: number): void {
+    const wasPlaying = playing;
+    if (wasPlaying) pause();
+    time = clamp(to, 0, duration(timeline));
+    void showFrame();
+    syncSounds();
+    renderPlayhead();
+    if (wasPlaying) void play();
+  }
+
+  function frameStep(direction: number): void {
+    const at = locate(timeline, time);
+    const fps = (at && previews.get(at.piece.path)?.fps) || 50;
+    seek(time + direction / fps);
+  }
+
+  /** Readies the next piece in the hidden player, so the cut happens without a pause. */
+  function preloadNext(): void {
+    const next = timeline.pieces[playingIndex + 1];
+    if (next) load(players[1 - active], next, next.from);
+  }
+
+  async function play(): Promise<void> {
+    if (playing || timeline.pieces.length === 0) return;
+    if (time >= duration(timeline) - 0.05) time = 0;
+    const at = locate(timeline, time)!;
+    if (!load(players[active], at.piece, at.clipTime)) {
+      host.status('That clip\'s preview is still being prepared.');
+      return;
+    }
+    playing = true;
+    playingIndex = at.index;
+    showPlayer(active);
+    $('edit-play').textContent = 'Pause';
+    await players[active].play().catch(() => {});
+    preloadNext();
+    requestAnimationFrame(tick);
+  }
+
+  function pause(): void {
+    playing = false;
+    players.forEach(p => p.pause());
+    for (const sound of sounds.values()) sound.pause();
+    $('edit-play').textContent = 'Play';
+  }
+
+  function tick(): void {
+    if (!playing) return;
+    const piece = timeline.pieces[playingIndex];
+    const player = players[active];
+    if (!piece) {
+      pause();
+      return;
+    }
+    const fps = previews.get(piece.path)?.fps || 50;
+    const starts = pieceStarts(timeline);
+    time = starts[playingIndex] + clamp(player.currentTime - piece.from, 0, pieceLength(piece));
+    if (player.currentTime >= piece.to - 0.5 / fps || player.ended) advance();
+    syncSounds();
+    renderTime();
+    renderPlayhead(true);
+    requestAnimationFrame(tick);
+  }
+
+  function advance(): void {
+    const next = timeline.pieces[playingIndex + 1];
+    const current = players[active];
+    if (!next) {
+      time = duration(timeline);
+      pause();
+      return;
+    }
+    playingIndex += 1;
+    const other = players[1 - active];
+    if (other.dataset.piece === next.id || load(other, next, next.from)) {
+      void other.play().catch(() => {});
+      showPlayer(1 - active);
+      current.pause();
+      preloadNext();
+    } else {
+      // Its preview isn't ready yet, so stop here rather than show the wrong picture.
+      pause();
+      host.status(`The preview of ${nameOf(next.path)} is still being prepared.`);
+    }
+  }
+
+  // ---- Music ----
+
+  async function soundFor(m: MusicItem): Promise<HTMLAudioElement | null> {
+    let url = audioUrls.get(m.path);
+    if (!url) {
+      try {
+        url = (await host.loadAudio(m.path)).url;
+        audioUrls.set(m.path, url);
+      } catch (error) {
+        host.status(`Couldn't play ${m.name}: ${(error as Error).message ?? error}`);
+        return null;
+      }
+    }
+    let sound = sounds.get(m.id);
+    if (!sound) {
+      sound = new Audio(url);
+      sound.preload = 'auto';
+      sounds.set(m.id, sound);
+    }
+    return sound;
+  }
+
+  /** Plays each piece of music where it belongs, at the loudness its fades call for. */
+  function syncSounds(): void {
+    for (const [id, sound] of sounds) {
+      if (!timeline.music.some(m => m.id === id)) {
+        sound.pause();
+        sounds.delete(id);
+      }
+    }
+    for (const p of players) p.volume = timeline.clipVolume;
+    for (const m of timeline.music) {
+      const sound = sounds.get(m.id);
+      if (!sound) {
+        void soundFor(m);
+        continue;
+      }
+      const gain = musicGain(m, time);
+      const into = time - m.start;
+      const inside = into >= 0 && into < musicLength(m);
+      sound.volume = clamp(gain, 0, 1);
+      if (playing && inside) {
+        const want = m.from + into;
+        if (sound.paused || Math.abs(sound.currentTime - want) > MUSIC_DRIFT_S) sound.currentTime = want;
+        if (sound.paused) void sound.play().catch(() => {});
+      } else if (!sound.paused) {
+        sound.pause();
+      }
+    }
+  }
+
+  async function addMusicFile(path: string, at: number): Promise<void> {
+    try {
+      const file = await host.loadAudio(path);
+      audioUrls.set(path, file.url);
+      const next = addMusic(timeline, file, at);
+      selected = next.music.at(-1)!.id;
+      commit(next);
+      host.status(`Added ${file.name}. Drag it to move it, or its ends to trim it.`);
+    } catch (error) {
+      host.status((error as Error).message ?? String(error));
+    }
+  }
+
+  // ---- Editing ----
+
+  function addClips(paths: string[], at?: number): void {
+    const clips = host.clips();
+    const added = paths.flatMap(path => {
+      const clip = clips.find(c => c.path === path);
+      return clip ? [{ path, from: 0, to: clip.duration }] : [];
+    });
+    if (added.length === 0) return;
+    const next = addPieces(timeline, added, at);
+    commit(next);
+    if (timeline.pieces.length === added.length) fit();
+  }
+
+  function split(): void {
+    const next = splitAt(timeline, time);
+    if (next === timeline) {
+      host.status(timeline.pieces.length ? 'Too close to a cut to split here.' : 'Add clips to the timeline first.');
+      return;
+    }
+    const at = locate(next, time);
+    selected = at?.piece.id ?? null;
+    commit(next);
+  }
+
+  function removeSelected(): void {
+    if (!selected) return;
+    commit(removeItem(timeline, selected));
+  }
+
+  // ---- Drawing ----
+
+  const x = (seconds: number) => seconds * pps;
+  const timeAtX = (clientX: number) => {
+    const lanes = $('edit-lanes').getBoundingClientRect();
+    return Math.max(0, (clientX - lanes.left) / pps);
+  };
+
+  function fit(): void {
+    const width = $('edit-timeline').clientWidth - 40;
+    const length = duration(timeline);
+    if (length > 0 && width > 0) pps = clamp(width / length, MIN_PPS, MAX_PPS);
+    fitted = true;
+    renderZoom();
+    render();
+  }
+
+  function renderZoom(): void {
+    $<HTMLInputElement>('edit-zoom').value = String(Math.log(pps / MIN_PPS) / Math.log(MAX_PPS / MIN_PPS));
+  }
+
+  function setZoom(next: number, anchorTime = time): void {
+    const scroller = $('edit-timeline');
+    const anchorOffset = x(anchorTime) - scroller.scrollLeft;
+    pps = clamp(next, MIN_PPS, MAX_PPS);
+    renderZoom();
+    render();
+    scroller.scrollLeft = x(anchorTime) - anchorOffset;
+  }
+
+  function renderTime(): void {
+    $('edit-time').textContent = `${host.clock(time, true)} / ${host.clock(duration(timeline), true)}`;
+  }
+
+  function renderPlayhead(follow = false): void {
+    const head = $('edit-playhead');
+    head.style.left = `${x(time)}px`;
+    if (follow) {
+      const scroller = $('edit-timeline');
+      const at = x(time);
+      if (at < scroller.scrollLeft || at > scroller.scrollLeft + scroller.clientWidth - 30) scroller.scrollLeft = at - 60;
+    }
+  }
+
+  function renderRuler(width: number): void {
+    const step = TICK_STEPS.find(s => s * pps >= 70) ?? TICK_STEPS.at(-1)!;
+    const ticks: HTMLElement[] = [];
+    for (let t = 0; x(t) <= width; t += step) {
+      const tick = document.createElement('span');
+      tick.className = 'edit-tick';
+      tick.style.left = `${x(t)}px`;
+      tick.textContent = host.clock(t);
+      ticks.push(tick);
+    }
+    $('edit-ruler').replaceChildren(...ticks);
+  }
+
+  function pieceBlock(piece: Piece, start: number): HTMLElement {
+    const block = document.createElement('div');
+    block.className = 'edit-piece';
+    block.dataset.id = piece.id;
+    block.style.left = `${x(start)}px`;
+    block.style.width = `${Math.max(2, x(pieceLength(piece)))}px`;
+    block.style.setProperty('--hue', String(hue(piece.path)));
+    if (piece.id === selected) block.classList.add('selected');
+    if (!previews.has(piece.path)) block.classList.add('waiting');
+    block.title = `${nameOf(piece.path)}\n${host.clock(piece.from, true)} to ${host.clock(piece.to, true)} of the clip (${host.clock(pieceLength(piece), true)})`;
+    const label = document.createElement('span');
+    label.className = 'edit-label';
+    label.textContent = nameOf(piece.path);
+    const length = document.createElement('span');
+    length.className = 'edit-length';
+    length.textContent = host.clock(pieceLength(piece), true);
+    block.append(label, length, edge('from'), edge('to'));
+    return block;
+  }
+
+  function musicBlock(m: MusicItem): HTMLElement {
+    const block = document.createElement('div');
+    block.className = 'edit-music';
+    block.dataset.id = m.id;
+    block.style.left = `${x(m.start)}px`;
+    block.style.width = `${Math.max(2, x(musicLength(m)))}px`;
+    if (m.id === selected) block.classList.add('selected');
+    block.title = `${m.name}\nStarts at ${host.clock(m.start, true)}, plays for ${host.clock(musicLength(m), true)}`;
+    const fadeIn = document.createElement('span');
+    fadeIn.className = 'edit-fade in';
+    fadeIn.style.width = `${x(m.fadeIn)}px`;
+    const fadeOut = document.createElement('span');
+    fadeOut.className = 'edit-fade out';
+    fadeOut.style.width = `${x(m.fadeOut)}px`;
+    const label = document.createElement('span');
+    label.className = 'edit-label';
+    label.textContent = `♪ ${m.name}`;
+    block.append(fadeIn, fadeOut, label, edge('from'), edge('to'));
+    return block;
+  }
+
+  function edge(which: 'from' | 'to'): HTMLElement {
+    const handle = document.createElement('span');
+    handle.className = `edit-edge ${which}`;
+    handle.dataset.edge = which;
+    return handle;
+  }
+
+  function render(): void {
+    if (!visible) return;
+    const length = duration(timeline);
+    const musicEnd = Math.max(0, ...timeline.music.map(m => m.start + musicLength(m)));
+    const width = Math.max($('edit-timeline').clientWidth, x(Math.max(length, musicEnd)) + 200);
+    $('edit-lanes').style.width = `${width}px`;
+    renderRuler(width);
+    const starts = pieceStarts(timeline);
+    $('edit-video-lane').replaceChildren(videoHint, ...timeline.pieces.map((p, i) => pieceBlock(p, starts[i])));
+    const end = document.createElement('div');
+    end.className = 'edit-end';
+    end.style.left = `${x(length)}px`;
+    end.title = 'The video ends here. Music after this point is cut off.';
+    $('edit-music-lane').replaceChildren(musicHint, ...timeline.music.map(musicBlock), end);
+    const marker = $('edit-drop');
+    marker.hidden = dropIndex == null;
+    if (dropIndex != null) marker.style.left = `${x(dropIndex < starts.length ? starts[dropIndex] : length)}px`;
+    videoHint.hidden = timeline.pieces.length > 0;
+    musicHint.hidden = timeline.music.length > 0;
+    renderPlayhead();
+    renderTime();
+    renderInspector();
+    $<HTMLButtonElement>('edit-undo').disabled = past.length === 0;
+    $<HTMLButtonElement>('edit-redo').disabled = future.length === 0;
+    $<HTMLButtonElement>('edit-split').disabled = timeline.pieces.length === 0;
+    $<HTMLButtonElement>('edit-delete').disabled = !selected;
+    $('edit-summary').textContent = timeline.pieces.length
+      ? `${timeline.pieces.length} piece${timeline.pieces.length === 1 ? '' : 's'}, ${host.clock(length)}${timeline.music.length ? `, ${timeline.music.length} music` : ''}`
+      : '';
+  }
+
+  function renderBin(): void {
+    if (!visible) return;
+    const used = new Map<string, number>();
+    for (const p of timeline.pieces) used.set(p.path, (used.get(p.path) ?? 0) + 1);
+    const clips = [...host.clips()].sort((a, b) => a.clockTime - b.clockTime);
+    $('edit-bin-count').textContent = clips.length ? `${clips.length} clip${clips.length === 1 ? '' : 's'}` : 'No clips yet';
+    $<HTMLButtonElement>('edit-add-all').disabled = clips.length === 0;
+    $('edit-bin').replaceChildren(...clips.map(c => {
+      const item = document.createElement('li');
+      item.draggable = true;
+      item.tabIndex = 0;
+      item.style.setProperty('--hue', String(hue(c.path)));
+      item.title = `${c.name}\nDrag onto the timeline, or double-click to add it to the end.`;
+      const when = document.createElement('span');
+      when.className = 'bin-time';
+      when.textContent = new Date(c.clockTime * 1000).toLocaleTimeString('en-GB');
+      const length = document.createElement('span');
+      length.className = 'bin-length';
+      length.textContent = host.clock(c.duration);
+      const name = document.createElement('span');
+      name.className = 'bin-name';
+      name.textContent = c.name;
+      item.append(when, length, name);
+      if (used.has(c.path)) {
+        const badge = document.createElement('span');
+        badge.className = 'bin-used';
+        badge.textContent = used.get(c.path) === 1 ? 'Used' : `Used ${used.get(c.path)}x`;
+        item.append(badge);
+      }
+      item.addEventListener('dragstart', event => {
+        event.dataTransfer!.setData(CLIP_TYPE, c.path);
+        event.dataTransfer!.effectAllowed = 'copy';
+      });
+      item.addEventListener('dblclick', () => addClips([c.path]));
+      item.addEventListener('keydown', event => {
+        if (event.key === 'Enter') addClips([c.path]);
+      });
+      return item;
+    }));
+  }
+
+  function renderInspector(): void {
+    const piece = timeline.pieces.find(p => p.id === selected);
+    const music = timeline.music.find(m => m.id === selected);
+    $<HTMLInputElement>('edit-clip-volume').value = String(Math.round(timeline.clipVolume * 100));
+    $('edit-clip-volume-value').textContent = `${Math.round(timeline.clipVolume * 100)}%`;
+    $('edit-piece-panel').hidden = !piece;
+    $('edit-music-panel').hidden = !music;
+    $('edit-nothing').hidden = Boolean(piece || music);
+    if (piece) {
+      $('edit-piece-name').textContent = nameOf(piece.path);
+      $('edit-piece-range').textContent = `Uses ${host.clock(piece.from, true)} to ${host.clock(piece.to, true)} of the clip, ${host.clock(pieceLength(piece), true)} long.`;
+    }
+    if (music) {
+      $('edit-music-name').textContent = music.name;
+      const focused = document.activeElement;
+      const set = (id: string, value: number) => {
+        const input = $<HTMLInputElement>(id);
+        if (focused !== input) input.value = String(Number(value.toFixed(1)));
+      };
+      set('edit-music-volume', Math.round(music.volume * 100));
+      $('edit-music-volume-value').textContent = `${Math.round(music.volume * 100)}%`;
+      set('edit-music-start', music.start);
+      set('edit-music-fade-in', music.fadeIn);
+      set('edit-music-fade-out', music.fadeOut);
+      $('edit-music-range').textContent = `Plays ${host.clock(musicLength(music), true)} of ${host.clock(music.duration)}${music.from > 0 ? `, from ${host.clock(music.from, true)} into the song` : ''}.`;
+    }
+  }
+
+  // ---- Pointer work on the timeline ----
+
+  function pieceAt(target: EventTarget | null): { block: HTMLElement; edge: 'from' | 'to' | null } | null {
+    const el = target as HTMLElement | null;
+    const block = el?.closest<HTMLElement>('.edit-piece, .edit-music');
+    if (!block) return null;
+    return { block, edge: (el?.dataset.edge as 'from' | 'to' | undefined) ?? null };
+  }
+
+  /** Where a piece dropped at this point would go, between the pieces either side. */
+  function insertionIndex(clientX: number, ignore?: string): number {
+    const at = timeAtX(clientX);
+    const pieces = timeline.pieces.filter(p => p.id !== ignore);
+    let start = 0;
+    for (let i = 0; i < pieces.length; i++) {
+      const length = pieceLength(pieces[i]);
+      if (at < start + length / 2) return i;
+      start += length;
+    }
+    return pieces.length;
+  }
+
+  function onPointerDown(event: PointerEvent): void {
+    if (event.button !== 0) return;
+    const hit = pieceAt(event.target);
+    const lanes = $('edit-lanes');
+    lanes.setPointerCapture(event.pointerId);
+    if (!hit) {
+      selected = null;
+      drag = { kind: 'seek' };
+      seek(timeAtX(event.clientX));
+      render();
+      return;
+    }
+    const id = hit.block.dataset.id!;
+    selected = id;
+    const piece = timeline.pieces.find(p => p.id === id);
+    const music = timeline.music.find(m => m.id === id);
+    if (piece) {
+      drag = hit.edge
+        ? { kind: 'piece-trim', id, edge: hit.edge, startX: event.clientX, base: timeline, original: piece[hit.edge] }
+        : { kind: 'piece-move', id, startX: event.clientX, moved: false, base: timeline };
+    } else if (music) {
+      drag = hit.edge
+        ? { kind: 'music-trim', id, edge: hit.edge, base: timeline }
+        : { kind: 'music-move', id, startX: event.clientX, moved: false, base: timeline, original: music.start };
+    }
+    if (piece && !hit.edge) {
+      // Clicking a piece shows where you clicked, as well as selecting it.
+      seek(timeAtX(event.clientX));
+    }
+    render();
+  }
+
+  function onPointerMove(event: PointerEvent): void {
+    if (!drag) {
+      const hit = pieceAt(event.target);
+      $('edit-lanes').style.cursor = hit?.edge ? 'ew-resize' : '';
+      return;
+    }
+    if (drag.kind === 'seek') {
+      seek(timeAtX(event.clientX));
+      return;
+    }
+    if (drag.kind === 'piece-move') {
+      if (!drag.moved && Math.abs(event.clientX - drag.startX) < DRAG_START_PX) return;
+      drag.moved = true;
+      dropIndex = insertionIndex(event.clientX, drag.id);
+      // Shown against the list without the piece, which is where it'll be put back.
+      const moving = drag.id;
+      const without = timeline.pieces.filter(p => p.id !== moving);
+      const starts = pieceStarts({ ...timeline, pieces: without });
+      const marker = $('edit-drop');
+      marker.hidden = false;
+      marker.style.left = `${x(dropIndex < starts.length ? starts[dropIndex] : duration({ ...timeline, pieces: without }))}px`;
+      $('edit-lanes').querySelector<HTMLElement>(`.edit-piece[data-id="${drag.id}"]`)?.classList.add('dragging');
+      return;
+    }
+    if (drag.kind === 'piece-trim') {
+      const trimming = drag.id;
+      const piece = drag.base.pieces.find(p => p.id === trimming)!;
+      const clipDuration = previews.get(piece.path)?.duration ?? host.clips().find(c => c.path === piece.path)?.duration ?? piece.to;
+      const delta = (event.clientX - drag.startX) / pps;
+      timeline = trimPiece(drag.base, drag.id, drag.edge, drag.original + delta, clipDuration);
+      const trimmed = timeline.pieces.find(p => p.id === trimming)!;
+      const index = timeline.pieces.indexOf(trimmed);
+      // The player shows the frame at the edge being moved, so you can see where the cut falls.
+      const starts = pieceStarts(timeline);
+      time = drag.edge === 'from' ? starts[index] : starts[index] + pieceLength(trimmed) - 0.001;
+      void showFrame();
+      render();
+      return;
+    }
+    if (drag.kind === 'music-move') {
+      const delta = (event.clientX - drag.startX) / pps;
+      if (!drag.moved && Math.abs(event.clientX - drag.startX) < DRAG_START_PX) return;
+      drag.moved = true;
+      timeline = changeMusic(drag.base, drag.id, { start: snapToCut(Math.max(0, drag.original + delta)) });
+      render();
+      return;
+    }
+    if (drag.kind === 'music-trim') {
+      timeline = trimMusic(drag.base, drag.id, drag.edge, timeAtX(event.clientX));
+      render();
+    }
+  }
+
+  /** Music starting close to a cut or the start snaps to it, which is usually what's wanted. */
+  function snapToCut(start: number): number {
+    const snap = 8 / pps;
+    const points = [0, ...pieceStarts(timeline), duration(timeline)];
+    const near = points.find(p => Math.abs(p - start) < snap);
+    return near ?? start;
+  }
+
+  function onPointerUp(event: PointerEvent): void {
+    const finished = drag;
+    drag = null;
+    $('edit-lanes').releasePointerCapture?.(event.pointerId);
+    if (!finished || finished.kind === 'seek') return;
+    if (finished.kind === 'piece-move') {
+      const index = dropIndex;
+      dropIndex = null;
+      if (finished.moved && index != null) {
+        const next = movePiece(timeline, finished.id, index);
+        const order = (t: Timeline) => t.pieces.map(p => p.id).join();
+        if (order(next) !== order(timeline)) {
+          commit(next);
+          return;
+        }
+      }
+      render();
+      return;
+    }
+    if (finished.kind === 'music-move' && !finished.moved) {
+      render();
+      return;
+    }
+    if (timeline !== finished.base) commit(timeline, finished.base);
+    else render();
+  }
+
+  // ---- Wiring ----
+
+  const lanes = $('edit-lanes');
+  lanes.addEventListener('pointerdown', onPointerDown);
+  lanes.addEventListener('pointermove', onPointerMove);
+  lanes.addEventListener('pointerup', onPointerUp);
+  lanes.addEventListener('pointercancel', onPointerUp);
+
+  $('edit-timeline').addEventListener('wheel', event => {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    setZoom(pps * (event.deltaY < 0 ? 1.25 : 0.8), timeAtX(event.clientX));
+  }, { passive: false });
+
+  const videoLane = $('edit-video-lane');
+  videoLane.addEventListener('dragover', event => {
+    if (!event.dataTransfer?.types.includes(CLIP_TYPE)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'copy';
+    dropIndex = insertionIndex(event.clientX);
+    render();
+  });
+  videoLane.addEventListener('dragleave', () => {
+    dropIndex = null;
+    render();
+  });
+  videoLane.addEventListener('drop', event => {
+    const path = event.dataTransfer?.getData(CLIP_TYPE);
+    if (!path) return;
+    event.preventDefault();
+    event.stopPropagation();
+    document.body.classList.remove('dragging');
+    const at = insertionIndex(event.clientX);
+    dropIndex = null;
+    addClips([path], at);
+  });
+
+  // Music files dropped from Explorer go on the music track, where they're dropped.
+  const pane = $('edit-pane');
+  pane.addEventListener('drop', event => {
+    const files = Array.from(event.dataTransfer?.files ?? []).map(f => host.pathForFile(f)).filter(p => AUDIO_FILE.test(p));
+    if (files.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    document.body.classList.remove('dragging');
+    const onMusicLane = (event.target as HTMLElement).closest('#edit-music-lane');
+    const at = onMusicLane ? timeAtX(event.clientX) : time;
+    void (async () => {
+      for (const file of files) await addMusicFile(file, at);
+    })();
+  });
+
+  $('edit-add-all').addEventListener('click', () => {
+    const clips = [...host.clips()].sort((a, b) => a.clockTime - b.clockTime);
+    addClips(clips.map(c => c.path));
+    host.status(`Added ${clips.length} clips in the order they were filmed.`);
+  });
+  $('edit-add-music').addEventListener('click', async () => {
+    const path = await host.pickAudio();
+    if (path) await addMusicFile(path, time);
+  });
+  $('edit-play').addEventListener('click', () => { if (playing) pause(); else void play(); });
+  $('edit-back').addEventListener('click', () => frameStep(-1));
+  $('edit-forward').addEventListener('click', () => frameStep(1));
+  $('edit-split').addEventListener('click', split);
+  $('edit-delete').addEventListener('click', removeSelected);
+  $('edit-undo').addEventListener('click', undo);
+  $('edit-redo').addEventListener('click', redo);
+  $('edit-fit').addEventListener('click', fit);
+  $('edit-zoom').addEventListener('input', event => {
+    const f = Number((event.target as HTMLInputElement).value);
+    setZoom(MIN_PPS * (MAX_PPS / MIN_PPS) ** f);
+  });
+  $('edit-piece-remove').addEventListener('click', removeSelected);
+  $('edit-music-remove').addEventListener('click', removeSelected);
+
+  // Sliders change as they move, but count as one change for undo.
+  let sliderBase: Timeline | null = null;
+  const live = (id: string, apply: (value: number) => Timeline) => {
+    const input = $<HTMLInputElement>(id);
+    input.addEventListener('input', () => {
+      sliderBase ??= timeline;
+      timeline = apply(Number(input.value));
+      syncSounds();
+      render();
+    });
+    input.addEventListener('change', () => {
+      if (sliderBase && sliderBase !== timeline) commit(timeline, sliderBase);
+      sliderBase = null;
+    });
+  };
+  live('edit-clip-volume', value => ({ ...timeline, clipVolume: clamp(value / 100, 0, 1) }));
+  live('edit-music-volume', value => changeMusic(timeline, selected!, { volume: value / 100 }));
+  live('edit-music-start', value => changeMusic(timeline, selected!, { start: value }));
+  live('edit-music-fade-in', value => changeMusic(timeline, selected!, { fadeIn: value }));
+  live('edit-music-fade-out', value => changeMusic(timeline, selected!, { fadeOut: value }));
+
+  new ResizeObserver(() => {
+    if (!visible) return;
+    if (!fitted && timeline.pieces.length) fit();
+    else render();
+    const at = locate(timeline, time);
+    const preview = at && previews.get(at.piece.path);
+    if (preview) players.forEach(p => orient(p, preview.rotation));
+  }).observe($('edit-pane'));
+
+  /** Boxes you type into keep their keys. Sliders and buttons don't, so Space still plays after using one. */
+  function typing(target: EventTarget | null): boolean {
+    const el = target as HTMLElement | null;
+    if (!el) return false;
+    if (el instanceof HTMLInputElement) return !['range', 'checkbox', 'button'].includes(el.type);
+    return /^(SELECT|TEXTAREA)$/.test(el.tagName) || el.isContentEditable;
+  }
+
+  return {
+    /** Handles a key in the Edit tab. Returns whether it did anything. */
+    keydown(event: KeyboardEvent): boolean {
+      if (typing(event.target)) return false;
+      const key = event.key.toLowerCase();
+      // Otherwise the button would be pressed again, or the slider moved, as well.
+      const focused = event.target as HTMLElement;
+      if ((focused instanceof HTMLButtonElement || focused instanceof HTMLInputElement) && [' ', 'arrowleft', 'arrowright', 'home', 'end'].includes(key)) focused.blur();
+      if (event.ctrlKey || event.metaKey) {
+        if (key === 'z' && !event.shiftKey) undo();
+        else if (key === 'y' || (key === 'z' && event.shiftKey)) redo();
+        else return false;
+        return true;
+      }
+      if (event.code === 'Space') {
+        if (playing) pause();
+        else void play();
+      } else if (key === 's') split();
+      else if (key === 'delete' || key === 'backspace') removeSelected();
+      else if (key === ',' || key === 'arrowleft') frameStep(event.shiftKey ? -10 : -1);
+      else if (key === '.' || key === 'arrowright') frameStep(event.shiftKey ? 10 : 1);
+      else if (key === 'home') seek(0);
+      else if (key === 'end') seek(duration(timeline));
+      else if (key === '=' || key === '+') setZoom(pps * 1.5);
+      else if (key === '-') setZoom(pps / 1.5);
+      else return false;
+      return true;
+    },
+    show(): void {
+      visible = true;
+      renderBin();
+      prepareAll();
+      requestAnimationFrame(() => {
+        if (!fitted && timeline.pieces.length) fit();
+        else render();
+        void showFrame();
+      });
+    },
+    hide(): void {
+      visible = false;
+      pause();
+    },
+    clipsChanged(): void {
+      if (visible) renderBin();
+    },
+    timeline: () => timeline,
+    restore(saved: Timeline): void {
+      timeline = saved;
+      past = [];
+      future = [];
+      selected = null;
+      time = 0;
+      fitted = false;
+    },
+  };
+}

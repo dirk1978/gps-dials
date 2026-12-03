@@ -28,6 +28,8 @@ export interface ExportHost {
   position(): number;
   items(cuts: (clip: ExportClip) => { from: number; to: number } | null): VideoItem[];
   canHaveDials(): boolean;
+  /** The Edit tab's timeline, when it has pieces. The export follows it, joined into one video with its music. */
+  timeline(): { pieces: number; seconds: number } | null;
   plan(item: VideoItem, settings: VideoSettings): Promise<VideoPlan>;
   codecs(): Promise<{ codec: VideoCodec; label: string }[]>;
   run(items: VideoItem[], settings: VideoSettings, outPath?: string): Promise<void>;
@@ -67,9 +69,12 @@ export function createExportView(host: ExportHost) {
     host.clipsChanged();
   }
 
+  /** A timeline always makes one video, because its music runs across the cuts. */
+  const effective = (): VideoSettings => (host.timeline() ? { ...settings, join: true } : settings);
+
   function renderTrim(): void {
     const clip = host.current();
-    $('trim-bar').hidden = !clip || !document.body.classList.contains('mode-export') || settings.kind === 'overlays';
+    $('trim-bar').hidden = !clip || !document.body.classList.contains('mode-export') || settings.kind === 'overlays' || host.timeline() != null;
     if (!clip) return;
     const { from, to } = kept(clip);
     const bar = $('trim-kept');
@@ -80,12 +85,16 @@ export function createExportView(host: ExportHost) {
 
   async function renderPlan(): Promise<void> {
     const clips = included();
-    const seconds = clips.reduce((total, c) => total + keptLength(c), 0);
+    const edit = host.timeline();
+    const seconds = edit ? edit.seconds : clips.reduce((total, c) => total + keptLength(c), 0);
     $('export-summary').textContent = settings.kind === 'overlays'
       ? `${clips.length} of ${host.clips().length} clips ticked`
-      : `${clips.length} of ${host.clips().length} clips, ${host.clock(seconds)} in total`;
-    $<HTMLButtonElement>('export-video').disabled = !running && clips.length === 0;
-    $('export-video').textContent = running ? 'Cancel' : settings.join || clips.length < 2 ? 'Export video' : `Export ${clips.length} videos`;
+      : edit
+        ? `From the Edit timeline: ${edit.pieces} piece${edit.pieces === 1 ? '' : 's'}, ${host.clock(seconds)} in total, with its music.`
+        : `${clips.length} of ${host.clips().length} clips, ${host.clock(seconds)} in total`;
+    const count = edit ? edit.pieces : clips.length;
+    $<HTMLButtonElement>('export-video').disabled = !running && count === 0;
+    $('export-video').textContent = running ? 'Cancel' : effective().join || count < 2 ? 'Export video' : `Export ${count} videos`;
     $('export-no-dials').hidden = !settings.dials || host.canHaveDials();
     const request = ++planRequest;
     const [first] = host.items(c => (cutFor(c.path).skip ? null : kept(c)));
@@ -109,7 +118,9 @@ export function createExportView(host: ExportHost) {
     for (const key of ['customWidth', 'customHeight', 'customFps', 'customBitrate', 'cropX', 'cropY'] as const) {
       $<HTMLInputElement>(`export-${key}`).value = String(settings[key]);
     }
-    for (const key of ['audio', 'dials', 'join'] as const) $<HTMLInputElement>(`export-${key}`).checked = settings[key];
+    for (const key of ['audio', 'dials', 'join'] as const) $<HTMLInputElement>(`export-${key}`).checked = effective()[key];
+    $<HTMLInputElement>('export-join').disabled = host.timeline() != null;
+    $('export-audio').parentElement!.lastChild!.textContent = host.timeline() ? ' Keep the clips\' own sound' : ' Keep the sound';
     const cropping = frameAspect(settings) != null;
     $('export-custom-size').hidden = settings.resolution !== 'custom';
     $('export-custom-fps').hidden = settings.fps !== 'custom';
@@ -169,7 +180,7 @@ export function createExportView(host: ExportHost) {
     running = true;
     render();
     try {
-      await host.run(host.items(c => (cutFor(c.path).skip ? null : kept(c))), settings, outPath);
+      await host.run(host.items(c => (cutFor(c.path).skip ? null : kept(c))), effective(), outPath);
     } finally {
       running = false;
       render();

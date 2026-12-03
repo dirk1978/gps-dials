@@ -2,6 +2,7 @@ import type { Template } from '../overlay/template.ts';
 import type { VideoSettings } from '../overlay/video-settings.ts';
 import { normaliseTemplate } from '../overlay/template.ts';
 import type { SessionResult } from '../sync/engine.ts';
+import { normaliseTimeline, type Timeline } from '../edit/timeline.ts';
 import type { FolderClip, FolderTrack } from './folder.ts';
 
 export const PROJECT_EXTENSION = 'gpsdials';
@@ -24,6 +25,8 @@ export interface ProjectFile {
   /** What's kept of each clip in the finished video. */
   cuts?: Record<string, { from: number; to: number | null; skip: boolean }>;
   video?: Partial<VideoSettings>;
+  /** The Edit tab's timeline. When it has pieces, the export follows it. */
+  timeline?: Timeline;
 }
 
 /** Accepts a saved project, or explains why it can't be opened. */
@@ -46,6 +49,7 @@ export function parseProject(raw: unknown): ProjectFile {
     activeClip: p.activeClip ?? null,
     cuts: p.cuts ?? {},
     video: p.video ?? {},
+    timeline: normaliseTimeline(p.timeline),
   };
 }
 

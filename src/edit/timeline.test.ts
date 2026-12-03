@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { audibleMusic, mixArgs } from './mix.ts';
+import {
+  EMPTY_TIMELINE, MIN_PIECE_S, addMusic, addPieces, changeMusic, duration, locate, movePiece, musicGain, normaliseTimeline,
+  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline,
+} from './timeline.ts';
+
+const three = (): Timeline => addPieces(EMPTY_TIMELINE, [
+  { path: 'a.mp4', from: 0, to: 10 },
+  { path: 'b.mp4', from: 5, to: 8 },
+  { path: 'c.mp4', from: 2, to: 4 },
+]);
+
+test('pieces play back to back', () => {
+  const t = three();
+  assert.deepEqual(pieceStarts(t), [0, 10, 13]);
+  assert.equal(duration(t), 15);
+  assert.equal(locate(t, 11)!.piece.path, 'b.mp4');
+  assert.equal(locate(t, 11)!.clipTime, 6);
+  assert.equal(locate(t, 15)!.index, 2, 'the very end belongs to the last piece');
+  assert.equal(locate(EMPTY_TIMELINE, 0), null);
+});
+
+test('splitting cuts one piece in two and changes nothing else', () => {
+  const t = splitAt(three(), 4);
+  assert.equal(t.pieces.length, 4);
+  assert.deepEqual(t.pieces.slice(0, 2).map(p => [p.from, p.to]), [[0, 4], [4, 10]]);
+  assert.notEqual(t.pieces[0].id, t.pieces[1].id);
+  assert.equal(duration(t), 15);
+  assert.equal(splitAt(three(), 10 + MIN_PIECE_S / 2).pieces.length, 3, 'too near the start of a piece to split');
+  assert.equal(splitAt(t, 0.05).pieces.length, 4, 'too near the start of the timeline to split');
+});
+
+test('removing a piece closes the gap', () => {
+  const t = three();
+  const after = removeItem(t, t.pieces[0].id);
+  assert.deepEqual(pieceStarts(after), [0, 3]);
+  assert.equal(duration(after), 5);
+});
+
+test('moving a piece reorders', () => {
+  const t = three();
+  assert.deepEqual(movePiece(t, t.pieces[0].id, 2).pieces.map(p => p.path), ['b.mp4', 'c.mp4', 'a.mp4']);
+  assert.deepEqual(movePiece(t, t.pieces[2].id, 0).pieces.map(p => p.path), ['c.mp4', 'a.mp4', 'b.mp4']);
+  assert.deepEqual(movePiece(t, 'nope', 0), t);
+});
+
+test('trims stay inside the clip and keep a minimum length', () => {
+  const t = three();
+  const id = t.pieces[1].id;
+  assert.equal(trimPiece(t, id, 'from', -3, 20).pieces[1].from, 0);
+  assert.equal(trimPiece(t, id, 'from', 7.95, 20).pieces[1].from, 8 - MIN_PIECE_S);
+  assert.equal(trimPiece(t, id, 'to', 99, 20).pieces[1].to, 20);
+  assert.equal(trimPiece(t, id, 'to', 1, 20).pieces[1].to, 5 + MIN_PIECE_S);
+});
+
+test('music fades in and out', () => {
+  let t = addMusic(EMPTY_TIMELINE, { path: 'song.mp3', name: 'song', duration: 100 }, 10);
+  const m = t.music[0];
+  assert.equal(musicGain(m, 5), 0);
+  assert.equal(musicGain(m, 11), m.volume / 2);
+  assert.equal(musicGain(m, 60), m.volume);
+  assert.equal(musicGain(m, 109), m.volume / 2);
+  assert.equal(musicGain(m, 110), 0);
+  t = changeMusic(t, m.id, { fadeIn: 500, volume: 3 });
+  assert.equal(t.music[0].fadeIn, 100, 'a fade can\'t be longer than the music');
+  assert.equal(t.music[0].fadeOut, 0);
+  assert.equal(t.music[0].volume, 1);
+});
+
+test('trimming the front of music keeps the rest where it was', () => {
+  const t = addMusic(EMPTY_TIMELINE, { path: 'song.mp3', name: 'song', duration: 100 }, 10);
+  const id = t.music[0].id;
+  const front = trimMusic(t, id, 'from', 25).music[0];
+  assert.deepEqual([front.start, front.from, front.to], [25, 15, 100]);
+  const tooFar = trimMusic(t, id, 'from', 0).music[0];
+  assert.deepEqual([tooFar.start, tooFar.from], [10, 0], 'can\'t pull in sound from before the file starts');
+  const back = trimMusic(t, id, 'to', 50).music[0];
+  assert.deepEqual([back.start, back.from, back.to], [10, 0, 40]);
+});
+
+test('a damaged saved timeline loads what it can', () => {
+  const t = normaliseTimeline({
+    pieces: [{ id: 'x', path: 'a.mp4', from: 1, to: 3 }, { path: 'bad.mp4', from: 5, to: 2 }, null],
+    music: [{ path: 's.mp3', duration: 30, start: -4, volume: 'loud' }],
+    clipVolume: 7,
+  });
+  assert.equal(t.pieces.length, 1);
+  assert.equal(t.music.length, 1);
+  assert.equal(t.music[0].start, 0);
+  assert.equal(t.music[0].volume, 0.8);
+  assert.equal(t.clipVolume, 1);
+  assert.deepEqual(normaliseTimeline(undefined), EMPTY_TIMELINE);
+});
+
+test('the mix copies the picture and lays each song where it belongs', () => {
+  const t = addMusic(addMusic(EMPTY_TIMELINE, { path: 'one.mp3', name: 'one', duration: 60 }, 0), { path: 'two.mp3', name: 'two', duration: 60 }, 12.5);
+  const late = addMusic(EMPTY_TIMELINE, { path: 'late.mp3', name: 'late', duration: 60 }, 200).music;
+  const args = mixArgs({ input: 'in.mp4', hasAudio: true, clipVolume: 0.5, music: [...t.music, ...late], duration: 90, output: 'out.mp4' });
+  const filter = args[args.indexOf('-filter_complex') + 1];
+  assert.equal(args.filter(a => a === '-i').length, 3, 'music after the end is left out');
+  assert.match(filter, /\[0:a\]volume=0\.5/);
+  assert.match(filter, /\[2:a\].*adelay=12500:all=1\[m1\]/);
+  assert.match(filter, /afade=t=out:st=58:d=2/);
+  assert.match(filter, /amix=inputs=3:.*normalize=0/);
+  assert.deepEqual(args.slice(args.indexOf('-c:v'), args.indexOf('-c:v') + 2), ['-c:v', 'copy']);
+  assert.equal(args[args.indexOf('-t') + 1], '90');
+  assert.equal(audibleMusic(late, 90).length, 0);
+});
+
+test('no sound at all still makes a file', () => {
+  const args = mixArgs({ input: 'in.mp4', hasAudio: false, clipVolume: 1, music: [], duration: 10, output: 'out.mp4' });
+  assert.ok(args.includes('-an'));
+  assert.ok(!args.includes('-filter_complex'));
+});

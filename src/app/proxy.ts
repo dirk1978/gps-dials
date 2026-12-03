@@ -80,8 +80,19 @@ function encode(attempt: Attempt, input: string, output: string, duration: numbe
   });
 }
 
+/** Builds in progress, so two tabs asking for the same clip share one build instead of writing the same file. */
+const building = new Map<string, Promise<ProxyResult>>();
+
 /** Makes a small, quick-seeking copy for the screen. The original is never changed. */
-export async function ensureProxy(clip: string, cacheDir: string, duration: number, onProgress: (fraction: number) => void): Promise<ProxyResult> {
+export function ensureProxy(clip: string, cacheDir: string, duration: number, onProgress: (fraction: number) => void): Promise<ProxyResult> {
+  const running = building.get(clip);
+  if (running) return running;
+  const build = makeProxy(clip, cacheDir, duration, onProgress).finally(() => building.delete(clip));
+  building.set(clip, build);
+  return build;
+}
+
+async function makeProxy(clip: string, cacheDir: string, duration: number, onProgress: (fraction: number) => void): Promise<ProxyResult> {
   mkdirSync(cacheDir, { recursive: true });
   const { size, mtimeMs } = statSync(clip);
   const key = createHash('sha1').update(`raw|${clip}|${size}|${mtimeMs}`).digest('hex').slice(0, 16);

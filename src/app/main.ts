@@ -36,6 +36,10 @@ protocol.registerSchemesAsPrivileged([{ scheme: MEDIA_SCHEME, privileges: { stre
 
 let window: BrowserWindow;
 const proxies = new Map<string, string>();
+const AUDIO_EXTENSIONS = ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'];
+const MEDIA_TYPES: Record<string, string> = {
+  '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.opus': 'audio/ogg',
+};
 /** Whether the open project has changes that aren't saved. */
 let dirty = false;
 
@@ -60,7 +64,7 @@ function serveProxy(request: Request): Response {
   const start = range ? Number(range[1]) : 0;
   const end = range?.[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
   const headers = new Headers({
-    'Content-Type': 'video/mp4',
+    'Content-Type': MEDIA_TYPES[extname(path).toLowerCase()] ?? 'video/mp4',
     'Accept-Ranges': 'bytes',
     'Content-Length': String(end - start + 1),
   });
@@ -103,12 +107,25 @@ function registerIpc(): void {
   ipcMain.handle('get-map-token', readMapToken);
   ipcMain.handle('set-map-token', (_event, token: string) => saveMapToken(token.trim()));
 
-  ipcMain.handle('pick-file', async (_event, kind: 'clip' | 'track') => {
+  ipcMain.handle('pick-file', async (_event, kind: 'clip' | 'track' | 'audio') => {
     const filters = kind === 'clip'
       ? [{ name: 'Video', extensions: ['mp4', 'mov', 'm4v', 'mkv', 'avi', 'insv'] }]
-      : [{ name: 'Track', extensions: ['fit', 'gpx', 'srt'] }];
+      : kind === 'audio'
+        ? [{ name: 'Music', extensions: AUDIO_EXTENSIONS }]
+        : [{ name: 'Track', extensions: ['fit', 'gpx', 'srt'] }];
     const { canceled, filePaths } = await dialog.showOpenDialog(window, { properties: ['openFile'], filters });
     return canceled ? null : filePaths[0];
+  });
+
+  // Music for the Edit tab, played straight from the file. Only sound files are served this way.
+  ipcMain.handle('load-audio', (_event, path: string) => {
+    if (!AUDIO_EXTENSIONS.includes(extname(path).slice(1).toLowerCase())) throw new Error('That isn\'t a music file GPS Dials can use.');
+    const out = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path]).toString();
+    const duration = Number(out);
+    if (!(duration > 0)) throw new Error('That music file has no sound GPS Dials can read.');
+    const id = `a${proxies.size}`;
+    proxies.set(id, path);
+    return { path, name: basename(path, extname(path)), duration, url: `${MEDIA_SCHEME}://${id}/audio${extname(path).toLowerCase()}` };
   });
 
   ipcMain.handle('load-track', (_event, path: string) => {

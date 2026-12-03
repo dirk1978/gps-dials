@@ -7,7 +7,9 @@ import '@fontsource/barlow-condensed/latin-700-italic.css';
 import './styles.css';
 import { createCompareView, type CompareApi, type SourceItem } from './compare-view.ts';
 import { createEditor } from './editor.ts';
+import { createEditView } from './edit-view.ts';
 import { createExportView, type Cut, type VideoPlan } from './export-view.ts';
+import { EMPTY_TIMELINE } from '../../edit/timeline.ts';
 import type { ClipSensors } from '../../devices/types.ts';
 import { allDials } from '../../activities/showcase.ts';
 import { CHANNELS, type ChannelId } from '../../overlay/channels.ts';
@@ -24,7 +26,7 @@ import type { FolderClip, FolderTrack } from '../folder.ts';
 import { projectName, type ProjectFile } from '../project.ts';
 import type { BatchProgress, OverlayBatch, VideoBatch, VideoItem } from '../overlay-queue.ts';
 
-type Mode = 'sync' | 'design' | 'compare' | 'export';
+type Mode = 'sync' | 'design' | 'compare' | 'edit' | 'export';
 
 interface Clip {
   path: string;
@@ -66,7 +68,8 @@ interface SavedSync {
 declare global {
   interface Window {
     gpsDials: CompareApi & {
-      pickFile(kind: 'clip' | 'track'): Promise<string | null>;
+      pickFile(kind: 'clip' | 'track' | 'audio'): Promise<string | null>;
+      loadAudio(path: string): Promise<{ path: string; name: string; duration: number; url: string }>;
       pickFolder(): Promise<string | null>;
       scanFolder(dir: string): Promise<{ clips: FolderClip[]; tracks: FolderTrack[] }>;
       tracksNear(clip: string, clockTime: number): Promise<FolderTrack[]>;
@@ -521,13 +524,19 @@ const exportView = createExportView({
   current: () => clip,
   position: () => video.currentTime,
   items: kept => {
+    const pieces = editView.timeline().pieces;
+    // A timeline made on the Edit tab decides what goes in, and in what order.
+    if (pieces.length) return pieces.map(p => videoItem(p.path, { from: p.from, to: p.to }));
     const list = clipsForTrack().length ? clipsForTrack() : folderClips;
     return list.flatMap(c => {
       const part = kept(c);
       if (!part) return [];
-      const start = sessionResults.get(c.path)?.clipStart ?? (c.path === clip?.path ? clipStart : null);
-      return [{ clip: c.path, clipStart: start, ...part, manualRotation: c.path === clip?.path ? manualRotation : manualRotations.get(c.path) ?? 0, autoRotate: $<HTMLInputElement>('auto-rotate').checked }];
+      return [videoItem(c.path, part)];
     });
+  },
+  timeline: () => {
+    const pieces = editView.timeline().pieces;
+    return pieces.length ? { pieces: pieces.length, seconds: pieces.reduce((sum, p) => sum + p.to - p.from, 0) } : null;
   },
   canHaveDials: () => sessionResults.size > 0 || clipStart != null,
   plan: (item, settings) => api.videoPlan(item, settings),
@@ -541,6 +550,28 @@ const exportView = createExportView({
   },
   edited: markDirty,
   clock: seconds => clockText(seconds, true),
+});
+
+function videoItem(path: string, part: { from: number; to: number }): VideoItem {
+  const start = sessionResults.get(path)?.clipStart ?? (path === clip?.path ? clipStart : null);
+  return { clip: path, clipStart: start, ...part, manualRotation: path === clip?.path ? manualRotation : manualRotations.get(path) ?? 0, autoRotate: $<HTMLInputElement>('auto-rotate').checked };
+}
+
+const editView = createEditView({
+  clips: () => folderClips,
+  preview: async path => {
+    const loaded = await api.loadClip(path);
+    const turn = path === clip?.path ? manualRotation : manualRotations.get(path) ?? 0;
+    const auto = $<HTMLInputElement>('auto-rotate').checked && loaded.upsideDown ? 180 : 0;
+    return { url: loaded.url, fps: loaded.fps, duration: loaded.duration, rotation: (loaded.fileRotation + auto + turn) % 360 };
+  },
+  loadAudio: path => api.loadAudio(path),
+  pickAudio: () => api.pickFile('audio'),
+  pathForFile: file => api.pathForFile(file),
+  onProxyProgress: listener => api.onProxyProgress(listener),
+  edited: markDirty,
+  status: setStatus,
+  clock: (seconds, tenths) => clockText(seconds, tenths),
 });
 
 /** Every recording that overlaps the current one in time. */
@@ -573,12 +604,22 @@ function setMode(next: Mode): void {
   document.body.classList.toggle('mode-design', next === 'design');
   document.body.classList.toggle('mode-compare', next === 'compare');
   document.body.classList.toggle('mode-export', next === 'export');
-  for (const name of ['sync', 'design', 'compare', 'export'] as Mode[]) {
+  document.body.classList.toggle('mode-edit', next === 'edit');
+  for (const name of ['sync', 'design', 'compare', 'edit', 'export'] as Mode[]) {
     $(`tab-${name}`).setAttribute('aria-pressed', String(name === next));
   }
-  $('video-pane').hidden = next === 'compare';
+  $('video-pane').hidden = next === 'compare' || next === 'edit';
   $('map-pane').hidden = next !== 'sync';
-  $('clip-panel').hidden = next === 'compare' || next === 'design' || (next === 'export' ? folderClips.length === 0 : folderTracks.length === 0);
+  const fromTimeline = editView.timeline().pieces.length > 0;
+  $('clip-panel').hidden = next === 'compare' || next === 'design' || next === 'edit'
+    || (next === 'export' ? folderClips.length === 0 || fromTimeline : folderTracks.length === 0);
+  $('edit-pane').hidden = next !== 'edit';
+  if (next === 'edit') {
+    video.pause();
+    editView.show();
+  } else {
+    editView.hide();
+  }
   $('export-panel').hidden = next !== 'export';
   $('layers-panel').hidden = next !== 'design';
   $('inspector').hidden = next !== 'design';
@@ -724,7 +765,9 @@ async function runVideoExport(items: VideoItem[], settings: VideoSettings, chose
   const started = performance.now();
   videoProgress();
   try {
-    const result = await api.exportVideo({ items, trackPath: track?.path ?? null, template, settings, outPath });
+    const edit = editView.timeline();
+    const music = edit.pieces.length ? { music: edit.music, clipVolume: edit.clipVolume } : {};
+    const result = await api.exportVideo({ items, trackPath: track?.path ?? null, template, settings, outPath, ...music });
     const minutes = ((performance.now() - started) / 60000).toFixed(1);
     const reason = [...exportProgress.values()].find(p => p.state === 'failed')?.error;
     const blank = result.missingTiles ? ` ${result.missingTiles} map images couldn't load, so parts of a map are blank.` : '';
@@ -892,6 +935,7 @@ function collectProject(): ProjectFile {
     activeClip: pendingClip ?? clip?.path ?? null,
     cuts: exportView.cuts(),
     video: exportView.settings(),
+    timeline: editView.timeline(),
   };
 }
 
@@ -993,6 +1037,7 @@ async function loadProject(path: string): Promise<void> {
     for (const [key, value] of Object.entries(project.manualRotations)) manualRotations.set(key, value);
     editor.replace(project.template, true);
     exportView.restore((project.cuts ?? {}) as Record<string, Cut>, project.video ?? {});
+    editView.restore(project.timeline ?? EMPTY_TIMELINE);
     $<HTMLSelectElement>('overlay-format').value = project.format;
     $<HTMLSelectElement>('track-select').replaceChildren(...folderTracks.map(t => {
       const option = document.createElement('option');
@@ -1543,6 +1588,10 @@ document.addEventListener('keydown', event => {
       return;
     }
   }
+  if (mode === 'edit') {
+    if (editView.keydown(event)) event.preventDefault();
+    return;
+  }
   if (mode === 'design' && editor.keydown(event)) {
     event.preventDefault();
     return;
@@ -1603,7 +1652,7 @@ window.addEventListener('resize', () => {
   renderRotation();
   editor.renderSelection();
 });
-for (const name of ['sync', 'compare', 'design', 'export'] as Mode[]) {
+for (const name of ['sync', 'compare', 'design', 'edit', 'export'] as Mode[]) {
   $(`tab-${name}`).addEventListener('click', () => setMode(name));
 }
 wireLayoutTools();

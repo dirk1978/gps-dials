@@ -13,6 +13,7 @@
       <button id="tab-sync" class="tab" aria-pressed="true">Sync</button>
       <button id="tab-compare" class="tab" aria-pressed="false">Compare sources</button>
       <button id="tab-design" class="tab" aria-pressed="false">Design</button>
+      <button id="tab-edit" class="tab" aria-pressed="false">Edit</button>
       <button id="tab-export" class="tab" aria-pressed="false">Export</button>
     </nav>
     <details id="project-menu" class="menu">
@@ -126,6 +127,99 @@
     </aside>
 
     <section id="compare-pane" class="compare" hidden></section>
+
+    <section id="edit-pane" class="edit" hidden>
+      <aside class="edit-bin-panel">
+        <h2 id="edit-bin-count">Clips</h2>
+        <div class="button-row edit-bin-tools">
+          <button id="edit-add-all" title="Put every clip on the timeline in the order they were filmed">Add all to timeline</button>
+          <button id="edit-add-music" title="Add a music file at the playhead. You can also drop music files onto the music track.">Add music</button>
+        </div>
+        <p class="hint edit-bin-hint">Drag clips onto the timeline, or double-click one to add it to the end.</p>
+        <ul id="edit-bin" class="edit-bin"></ul>
+      </aside>
+
+      <div class="edit-player">
+        <div class="stage" id="edit-stage">
+          <video id="edit-video-a" preload="auto"></video>
+          <video id="edit-video-b" preload="auto"></video>
+          <div id="edit-empty" class="empty">Add clips to the timeline to start editing</div>
+          <div id="edit-waiting" class="empty" hidden>Preparing this clip's preview</div>
+        </div>
+        <div class="buttons">
+          <button id="edit-back" title="Back one frame (, or Left; Shift for 10)">&#9664; Frame</button>
+          <button id="edit-play" title="Play or pause (Space)">Play</button>
+          <button id="edit-forward" title="Forward one frame (. or Right; Shift for 10)">Frame &#9654;</button>
+          <span id="edit-time" class="time">0:00.0 / 0:00.0</span>
+          <span class="grow"></span>
+          <button id="edit-split" title="Cut the clip in two at the playhead (S)">Split</button>
+          <button id="edit-delete" title="Remove the selected piece or music (Delete). The gap closes up.">Delete</button>
+          <button id="edit-undo" title="Undo (Ctrl+Z)">Undo</button>
+          <button id="edit-redo" title="Redo (Ctrl+Y)">Redo</button>
+        </div>
+      </div>
+
+      <aside class="edit-inspector">
+        <h2>Sound</h2>
+        <label class="edit-slider">Clips' own sound <span id="edit-clip-volume-value"></span>
+          <input id="edit-clip-volume" type="range" min="0" max="100" step="1">
+        </label>
+        <div id="edit-piece-panel" hidden>
+          <h2>Clip</h2>
+          <p id="edit-piece-name" class="edit-name"></p>
+          <p id="edit-piece-range" class="hint"></p>
+          <p class="hint">Drag either end on the timeline to trim it. The player shows the frame where the cut falls, and the gap closes up by itself.</p>
+          <button id="edit-piece-remove">Remove from timeline</button>
+        </div>
+        <div id="edit-music-panel" hidden>
+          <h2>Music</h2>
+          <p id="edit-music-name" class="edit-name"></p>
+          <p id="edit-music-range" class="hint"></p>
+          <label class="edit-slider">Volume <span id="edit-music-volume-value"></span>
+            <input id="edit-music-volume" type="range" min="0" max="100" step="1">
+          </label>
+          <div class="export-pair">
+            <label>Starts at (s) <input id="edit-music-start" type="number" min="0" step="0.1"></label>
+            <span></span>
+            <label>Fade in (s) <input id="edit-music-fade-in" type="number" min="0" step="0.5"></label>
+            <label>Fade out (s) <input id="edit-music-fade-out" type="number" min="0" step="0.5"></label>
+          </div>
+          <button id="edit-music-remove">Remove music</button>
+        </div>
+        <div id="edit-nothing">
+          <h2>Editing</h2>
+          <ul class="hint edit-keys">
+            <li><b>Space</b> play or pause</li>
+            <li><b>S</b> split at the playhead</li>
+            <li><b>Delete</b> remove what's selected</li>
+            <li><b>, .</b> or arrows: one frame (Shift for 10)</li>
+            <li><b>Ctrl+wheel</b> or <b>+ -</b> zoom the timeline</li>
+            <li><b>Ctrl+Z</b> undo</li>
+          </ul>
+          <p class="hint">When the timeline has clips, Export makes the video from it, with the music mixed in.</p>
+        </div>
+      </aside>
+
+      <div class="edit-timeline-panel">
+        <div class="edit-timeline-tools">
+          <span id="edit-summary" class="hint"></span>
+          <span id="edit-preparing" class="hint" hidden></span>
+          <span class="grow"></span>
+          <label class="edit-zoom">Zoom <input id="edit-zoom" type="range" min="0" max="1" step="0.001"></label>
+          <button id="edit-fit" title="Fit the whole timeline in view">Fit</button>
+        </div>
+        <div id="edit-timeline" class="edit-timeline">
+          <div id="edit-lanes" class="edit-lanes">
+            <div id="edit-ruler" class="edit-ruler"></div>
+            <div id="edit-video-lane" class="edit-lane video"><span id="edit-video-hint" class="lane-hint">Drag clips here</span></div>
+            <div id="edit-music-lane" class="edit-lane music"><span id="edit-music-hint" class="lane-hint">Drop music here</span></div>
+            <div id="edit-drop" class="edit-drop" hidden></div>
+            <div id="edit-playhead" class="edit-playhead"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
 
     <aside id="export-panel" hidden>
       <h2>Export</h2>
