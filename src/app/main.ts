@@ -16,6 +16,7 @@ import {
 import { TERRAIN_CREDIT, fetchTerrain } from '../compare/terrain.ts';
 import type { Template } from '../overlay/template.ts';
 import { emptyFolder, folderSize, removeSyncNotes } from './cache.ts';
+import { clipStrip, waveform } from './strips.ts';
 import { deleteTitleStyle, readTitleStyles, saveTitleStyle } from './title-styles.ts';
 import type { TitleStyle } from '../edit/titles.ts';
 import { scanFolder, tracksNear } from './folder.ts';
@@ -295,6 +296,14 @@ function registerIpc(): void {
     }
     throw new Error('Nowhere to save the voiceover.');
   });
+
+  // Frames along each clip and the shape of each sound, for the Edit tab's timeline.
+  ipcMain.handle('clip-strip', async (_event, clip: string, rotation: number) => {
+    const { duration } = probe(clip);
+    const proxy = await ensureProxy(clip, join(app.getPath('userData'), 'proxies'), duration, () => {});
+    return clipStrip(proxy.path, duration, rotation, join(app.getPath('userData'), 'strips'));
+  });
+  ipcMain.handle('waveform', (_event, path: string) => waveform(path));
 
   const titleStylesFile = () => join(app.getPath('userData'), 'title-styles.json');
   ipcMain.handle('title-styles', () => readTitleStyles(titleStylesFile()));

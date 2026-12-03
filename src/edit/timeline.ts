@@ -364,14 +364,25 @@ function tidyTitle(m: TitleItem): TitleItem {
 }
 
 /** How loud a music item is at a timeline time, with its fades, or 0 if it isn't playing. */
-export function musicGain(m: MusicItem, time: number): number {
+export function musicGain(m: MusicItem, time: number, videoEnd = Infinity): number {
   const into = time - m.start;
   const length = musicLength(m);
   if (into < 0 || into >= length) return 0;
   let gain = m.volume;
   if (m.fadeIn > 0 && into < m.fadeIn) gain *= into / m.fadeIn;
   if (m.fadeOut > 0 && length - into < m.fadeOut) gain *= (length - into) / m.fadeOut;
+  const ending = endFade(m, videoEnd);
+  if (ending > 0 && time > videoEnd - ending) gain *= Math.max(0, (videoEnd - time) / ending);
   return gain;
+}
+
+/**
+ * Music still playing when the video ends fades out with it, rather than stopping mid-note.
+ * Returns how long that fade lasts, or 0 for music that ends in time anyway.
+ */
+export function endFade(m: MusicItem, videoEnd: number): number {
+  if (!Number.isFinite(videoEnd) || m.start + musicLength(m) <= videoEnd + 1e-3) return 0;
+  return Math.max(0, Math.min(Math.max(m.fadeOut, DEFAULT_FADE_S), videoEnd - m.start));
 }
 
 /** Accepts a saved timeline, dropping anything that doesn't make sense rather than refusing the project. */

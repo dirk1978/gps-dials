@@ -41,6 +41,12 @@ export interface EditHost {
   clock(seconds: number, tenths?: boolean): string;
   /** Saves a recorded voiceover, kept near the clip given, and returns where it went. */
   saveRecording(audio: ArrayBuffer, near: string | null): Promise<string>;
+  /** Frames along a whole clip, side by side in one picture, for its pieces on the timeline. */
+  strip(path: string, rotation: number): Promise<{ url: string; frames: number; aspect: number }>;
+  /** How loud a sound file is across its length, from 0 to 1. */
+  waveform(path: string): Promise<number[]>;
+  /** Draws a synced clip's dials at a moment in it. Returns false for a clip that isn't synced. */
+  drawDials(ctx: CanvasRenderingContext2D, width: number, height: number, clip: string, clipTime: number): boolean;
   titleStyles(): Promise<TitleStyle[]>;
   saveTitleStyle(style: TitleStyle): Promise<TitleStyle[]>;
   deleteTitleStyle(name: string): Promise<TitleStyle[]>;
@@ -108,6 +114,28 @@ export function createEditView(host: EditHost) {
   /** The look the next title starts with: the last one chosen. */
   let lastStyle: TitleStyle = TITLE_TEMPLATES[0];
   const logos = new Map<string, HTMLImageElement>();
+  const strips = new Map<string, { url: string; frames: number; aspect: number } | null>();
+  const waves = new Map<string, number[] | null>();
+
+  /** Asks for a clip's frames once its preview is ready, and shows them when they arrive. */
+  function wantStrip(path: string): void {
+    const preview = previews.get(path);
+    if (!preview || strips.has(path)) return;
+    strips.set(path, null);
+    host.strip(path, preview.rotation).then(strip => {
+      strips.set(path, strip);
+      render();
+    }, () => {});
+  }
+
+  function wantWave(path: string): void {
+    if (waves.has(path)) return;
+    waves.set(path, null);
+    host.waveform(path).then(wave => {
+      waves.set(path, wave);
+      render();
+    }, () => {});
+  }
   const players = [$<HTMLVideoElement>('edit-video-a'), $<HTMLVideoElement>('edit-video-b')];
   let active = 0;
   const layers = players.map(p => p.parentElement as HTMLElement);
@@ -402,6 +430,8 @@ export function createEditView(host: EditHost) {
     const ctx = canvas.getContext('2d')!;
     ctx.clearRect(0, 0, width, height);
     if (!at) return;
+    // The dials go under the titles, as they do in the export.
+    if ($<HTMLInputElement>('edit-show-dials').checked) host.drawDials(ctx, width, height, at.piece.path, at.clipTime);
     for (const title of timeline.titles) {
       drawTitle(ctx as unknown as TitleCtx, title, width, height, time - title.start, logoFor(title.style.logo) as unknown as Picture | null);
     }
@@ -576,7 +606,7 @@ export function createEditView(host: EditHost) {
         void soundFor(m);
         continue;
       }
-      const gain = musicGain(m, time) * (timeline.music.includes(m) ? dip : 1);
+      const gain = musicGain(m, time, duration(timeline)) * (timeline.music.includes(m) ? dip : 1);
       const into = time - m.start;
       const inside = into >= 0 && into < musicLength(m);
       sound.volume = clamp(gain, 0, 1);
@@ -776,6 +806,10 @@ export function createEditView(host: EditHost) {
     if (piece.id === selected) block.classList.add('selected');
     if (!previews.has(piece.path)) block.classList.add('waiting');
     block.title = `${nameOf(piece.path)}\n${host.clock(piece.from, true)} to ${host.clock(piece.to, true)} of the clip (${host.clock(pieceLength(piece), true)})`;
+    wantStrip(piece.path);
+    const strip = strips.get(piece.path);
+    const clipLength = previews.get(piece.path)?.duration;
+    if (strip && clipLength) block.append(thumbnails(piece, strip, clipLength));
     const label = document.createElement('span');
     label.className = 'edit-label';
     label.textContent = nameOf(piece.path);
@@ -784,6 +818,45 @@ export function createEditView(host: EditHost) {
     length.textContent = host.clock(pieceLength(piece), true);
     block.append(label, length, edge('from'), edge('to'));
     return block;
+  }
+
+  /** As many frames as fit along a piece, each the one from that moment in the clip. */
+  function thumbnails(piece: Piece, strip: { url: string; frames: number; aspect: number }, clipLength: number): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'edit-thumbs';
+    const tall = 62;
+    const wide = tall * strip.aspect;
+    const across = Math.max(2, x(pieceLength(piece)));
+    const count = Math.min(200, Math.ceil(across / wide));
+    for (let k = 0; k < count; k++) {
+      const at = piece.from + ((k + 0.5) * wide) / pps;
+      const frame = Math.min(strip.frames - 1, Math.max(0, Math.floor((at / clipLength) * strip.frames)));
+      const cell = document.createElement('span');
+      cell.style.width = `${wide}px`;
+      cell.style.backgroundImage = `url("${strip.url}")`;
+      cell.style.backgroundSize = `${strip.frames * wide}px ${tall}px`;
+      cell.style.backgroundPosition = `${-frame * wide}px 0`;
+      row.append(cell);
+    }
+    return row;
+  }
+
+  /** The sound's shape across the stretch of the file that plays. */
+  function waveCanvas(m: MusicItem, wave: number[], tall: number): HTMLCanvasElement {
+    const canvas = document.createElement('canvas');
+    canvas.className = 'edit-wave';
+    const across = Math.min(4000, Math.max(2, Math.round(x(musicLength(m)))));
+    canvas.width = across;
+    canvas.height = tall;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+    for (let px = 0; px < across; px++) {
+      const at = m.from + (px / across) * musicLength(m);
+      const level = wave[Math.min(wave.length - 1, Math.floor((at / m.duration) * wave.length))] ?? 0;
+      const h = Math.max(1, level * tall);
+      ctx.fillRect(px, (tall - h) / 2, 1, h);
+    }
+    return canvas;
   }
 
   function musicBlock(m: MusicItem): HTMLElement {
@@ -803,6 +876,9 @@ export function createEditView(host: EditHost) {
     const label = document.createElement('span');
     label.className = 'edit-label';
     label.textContent = `♪ ${m.name}`;
+    wantWave(m.path);
+    const wave = waves.get(m.path);
+    if (wave?.length) block.append(waveCanvas(m, wave, timeline.voice.includes(m) ? 32 : 38));
     block.append(fadeIn, fadeOut, label, edge('from'), edge('to'));
     return block;
   }
@@ -856,7 +932,7 @@ export function createEditView(host: EditHost) {
     const end = document.createElement('div');
     end.className = 'edit-end';
     end.style.left = `${x(length)}px`;
-    end.title = 'The video ends here. Music after this point is cut off.';
+    end.title = 'The video ends here. Music still playing fades out with it.';
     $('edit-music-lane').replaceChildren(musicHint, ...timeline.music.map(musicBlock), end);
     $('edit-voice-lane').replaceChildren(voiceHint, ...timeline.voice.map(v => {
       const block = musicBlock(v);
@@ -1282,6 +1358,7 @@ export function createEditView(host: EditHost) {
   });
   $('edit-piece-remove').addEventListener('click', removeSelected);
   $('edit-add-title').addEventListener('click', addTitleHere);
+  $('edit-show-dials').addEventListener('change', drawTitles);
 
   // Framing: the sliders move the picture as they go, and count as one change for undo.
   const framedPiece = () => timeline.pieces.find(p => p.id === selected) ?? null;
@@ -1555,6 +1632,8 @@ export function createEditView(host: EditHost) {
       if (visible) renderBin();
     },
     timeline: () => timeline,
+    /** Draws the dials and titles again, such as when a map image has arrived. */
+    redraw: () => { if (visible) drawTitles(); },
     addMusic: (path: string, at = time) => addMusicFile(path, at),
     restore(saved: Timeline): void {
       timeline = saved;

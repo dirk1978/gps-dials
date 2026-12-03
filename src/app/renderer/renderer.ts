@@ -110,6 +110,8 @@ declare global {
       cancelOverlays(): Promise<void>;
       videoCodecs(): Promise<{ codec: VideoCodec; label: string }[]>;
       clipFacts(clip: string): Promise<Omit<ClipFacts, 'seconds'>>;
+      clipStrip(clip: string, rotation: number): Promise<{ url: string; frames: number; aspect: number }>;
+      waveform(path: string): Promise<number[]>;
       videoPlan(item: VideoItem, settings: VideoSettings): Promise<VideoPlan>;
       pickVideoSave(name: string): Promise<string | null>;
       exportVideo(batch: VideoBatch): Promise<{ done: number; failed: number; cancelled: boolean; missingTiles: number; outPath: string }>;
@@ -483,6 +485,7 @@ function scheduleOverlayDraw(): void {
   requestAnimationFrame(() => {
     overlayDrawQueued = false;
     renderOverlayPreview();
+    editView.redraw();
   });
 }
 
@@ -599,6 +602,18 @@ const editView = createEditView({
   status: setStatus,
   clock: (seconds, tenths) => clockText(seconds, tenths),
   saveRecording: (audio, near) => api.saveRecording(audio, near),
+  strip: (path, rotation) => api.clipStrip(path, rotation),
+  waveform: path => api.waveform(path),
+  drawDials: (ctx, width, height, path, clipTime) => {
+    const start = sessionResults.get(path)?.clipStart ?? (path === clip?.path ? clipStart : null);
+    const length = folderClips.find(c => c.path === path)?.duration ?? (path === clip?.path ? clip.duration : 0);
+    if (start == null || !overlayData) return false;
+    drawFrame(ctx as unknown as Ctx, {
+      width, height, template, data: overlayData, clipStart: start, clipEnd: start + length,
+      tiles: previewTiles, mapToken, sensors: path === clip?.path ? clipSensors : null,
+    }, start + clipTime);
+    return true;
+  },
   titleStyles: () => api.titleStyles(),
   saveTitleStyle: style => api.saveTitleStyle(style),
   deleteTitleStyle: name => api.deleteTitleStyle(name),

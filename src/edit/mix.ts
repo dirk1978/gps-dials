@@ -1,4 +1,4 @@
-import { DUCK_RAMP_S, musicLength, type MusicItem } from './timeline.ts';
+import { DUCK_RAMP_S, endFade, musicLength, type MusicItem } from './timeline.ts';
 
 const AUDIO_OUT = ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2'];
 const round = (value: number) => Number(value.toFixed(3));
@@ -63,7 +63,10 @@ export function mixArgs(job: MixJob): string[] {
       `volume=${round(m.volume)}`,
     ];
     if (m.fadeIn > 0) steps.push(`afade=t=in:st=0:d=${round(m.fadeIn)}`);
-    if (m.fadeOut > 0) steps.push(`afade=t=out:st=${round(length - m.fadeOut)}:d=${round(m.fadeOut)}`);
+    // Music running past the end fades out with the video. Its own fade would never be heard.
+    const ending = endFade(m, job.duration);
+    if (ending > 0) steps.push(`afade=t=out:st=${round(job.duration - m.start - ending)}:d=${round(ending)}`);
+    else if (m.fadeOut > 0) steps.push(`afade=t=out:st=${round(length - m.fadeOut)}:d=${round(m.fadeOut)}`);
     if (m.start > 0) steps.push(`adelay=${Math.round(m.start * 1000)}:all=1`);
     // Worked out on the video's own clock, after the delay has put the song in place.
     if (ducking && !isVoice) steps.push(`volume='${ducking}':eval=frame`);

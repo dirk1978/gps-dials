@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { audibleMusic, duckExpression, mixArgs } from './mix.ts';
 import {
   EMPTY_TIMELINE, MIN_PIECE_S, addMusic, addPieces, changeMusic, duration, locate, movePiece, musicGain, normaliseTimeline,
-  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, blendAt, sections, setTransition, transitionLength, addVoice, duckGain, DUCK_RAMP_S, setFraming, viewAt,
+  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, blendAt, sections, setTransition, transitionLength, addVoice, duckGain, DUCK_RAMP_S, setFraming, viewAt, endFade,
 } from './timeline.ts';
 
 const three = (): Timeline => addPieces(EMPTY_TIMELINE, [
@@ -241,4 +241,19 @@ test('a piece can be framed in, and move from one framing to another across it',
   assert.equal(t.pieces[0].framing, undefined, 'the whole frame, not moving, is no framing');
   t = setFraming(t, id, { start: { zoom: 1.5, x: 0.3, y: 0.5 }, end: { zoom: 1.5, x: 0.7, y: 0.5 } });
   assert.deepEqual(normaliseTimeline(JSON.parse(JSON.stringify(t))).pieces[0].framing, t.pieces[0].framing);
+});
+
+test('music still playing at the end fades out with the video', () => {
+  let t = addMusic(three(), { path: 'song.mp3', name: 'Song', duration: 200 }, 0);
+  const song = t.music[0];
+  assert.equal(endFade(song, 15), 2, 'at least the usual fade');
+  assert.equal(musicGain(song, 13, 15), song.volume);
+  assert.equal(musicGain(song, 14, 15), song.volume / 2);
+  assert.equal(musicGain(song, 15, 15), 0);
+  assert.equal(endFade({ ...song, to: 10 }, 15), 0, 'music that ends in time keeps its own fade');
+  t = changeMusic(t, song.id, { fadeOut: 4 });
+  const args = mixArgs({ input: 'in.mp4', hasAudio: false, clipVolume: 1, music: t.music, duration: 15, output: 'out.mp4' });
+  const filter = args[args.indexOf('-filter_complex') + 1];
+  assert.match(filter, /afade=t=out:st=11:d=4/);
+  assert.doesNotMatch(filter, /afade=t=out:st=196/);
 });

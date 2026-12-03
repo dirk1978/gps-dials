@@ -616,6 +616,10 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
   background: linear-gradient(180deg, hsl(var(--hue) 55% 38%), hsl(var(--hue) 55% 26%));
   border: 1px solid hsl(var(--hue) 60% 55% / 0.7);
 }
+.edit-thumbs { position: absolute; inset: 0; display: flex; overflow: hidden; border-radius: inherit; opacity: 0.85; pointer-events: none; }
+.edit-thumbs span { flex: none; height: 100%; background-repeat: no-repeat; }
+.edit-wave { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+.edit-piece .edit-label, .edit-piece .edit-length, .edit-music .edit-label { padding: 0 4px; border-radius: 4px; background: rgba(13, 17, 27, 0.6); justify-self: start; }
 .edit-piece.waiting { background-image: repeating-linear-gradient(135deg, transparent 0 8px, rgba(0, 0, 0, 0.25) 8px 16px), linear-gradient(180deg, hsl(var(--hue) 30% 32%), hsl(var(--hue) 30% 22%)); }
 .edit-piece.dragging { opacity: 0.45; }
 .edit-music { background: linear-gradient(180deg, #2c6e63, #1e4e47); border: 1px solid rgba(79, 214, 180, 0.6); }
