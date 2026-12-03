@@ -4,9 +4,9 @@ Free, open-source telemetry overlays for action camera footage: speed, heart rat
 
 ![Ride footage with a map, speed and heart rate dials, lean angle and an elevation profile overlaid](docs/screenshots/overlay.jpg)
 
-It is a community successor to Garmin VIRB Edit, which Garmin no longer develops. The app imports your clips and FIT or GPX files, syncs them, lets you lay out dials on a WYSIWYG canvas and exports an overlay for your video editor: true transparency (alpha) for editors that support it, or a chroma key background for those that don't.
+It is a community successor to Garmin VIRB Edit, which Garmin no longer develops. The app imports your clips and FIT or GPX files, syncs them, lets you lay out dials on a WYSIWYG canvas, and either exports an overlay for your video editor or edits and exports the finished video itself, with titles, transitions, music and voiceovers.
 
-> **Status: early but working.** Sync, the layout editor, source comparison and overlay export all work. Expect rough edges, and tell us what you find.
+> **Status: early but working.** Sync, the layout editor, source comparison, the video editor and export all work. Expect rough edges, and tell us what you find.
 
 ## Download
 
@@ -25,7 +25,8 @@ The downloads aren't commercially code-signed yet, so your system will warn you.
 1. Copy a day's videos and FIT files into a folder and open it. You can also open one video, and the app looks in its folder for the FIT or GPX file that matches.
 2. The app finds the matching activity and syncs every clip.
 3. Check each clip beside the map and correct any that are off. **Auto-sync this clip** redoes just the one that's open and leaves the rest alone.
-4. On the **Export** tab, make a finished video, or generate one overlay file per video for your editor, in an `overlays` folder beside your clips. Each overlay is named after its clip and fits it exactly, so it drops straight onto the track above it.
+4. Optionally, cut the video together on the **Edit** tab, with titles, transitions, music and a voiceover.
+5. On the **Export** tab, make a finished video, or generate one overlay file per video for your editor, in an `overlays` folder beside your clips. Each overlay is named after its clip and fits it exactly, so it drops straight onto the track above it.
 
 ![The Sync tab, with a list of synced clips, the video and its position on the map](docs/screenshots/sync.jpg)
 
@@ -37,16 +38,33 @@ The downloads aren't commercially code-signed yet, so your system will warn you.
 
 Transparent overlays run at 10 frames a second, the rate the dials update, which editors place correctly by time. Storing every frame would make them five times larger.
 
+## Edit your video
+
+The **Edit** tab is a video editor built for ride footage, so you don't need another one. Drag clips onto the timeline in any order, trim them, and the gaps close up by themselves.
+
+![The Edit tab with three clips joined by transitions, a title over the picture, music with its waveform and a voiceover, and the dials drawn on](docs/screenshots/edit.jpg)
+
+- **Cutting:** split at the playhead with S, drag clips to reorder them, drag either end to trim, and undo anything. Each clip shows frames from the moments it covers.
+- **Titles:** eight built-in styles, from a lower third to an end card, with your own words, colours, font, size, position, logo and motion in and out. Save a look as your own template to use in any project.
+- **Transitions:** click the **+** between two clips for a crossfade, a dip to black or white, a wipe, a slide or a circle, at the length you choose.
+- **Music:** drop a song on the music track, trim it, set its volume and fades. Music still playing when the video ends fades out with it.
+- **Voiceovers:** press **Record voice** and talk over the pictures as they play. Each take is saved beside your clips, and the music dips under your voice by as much as you like.
+- **Crop and zoom:** frame any clip in, up to 4x, or have it zoom or pan slowly from one framing to another.
+- **Dials:** synced clips show their dials in the editor, exactly as the export draws them.
+
+The Edit tab plays your clips from small preview copies, so cuts play straight through without a pause. The export uses the original footage.
+
 ## Export a finished video
 
-Everything leaves the app from the **Export** tab, as overlay files for your editor or a finished video. Don't want another editor in the way? Choose a finished video and the app trims and joins your clips, burns the dials in and writes an MP4, using your GPU where it can.
+Everything leaves the app from the **Export** tab, as overlay files for your editor or a finished video. Don't want another editor in the way? Choose a finished video and the app trims and joins your clips, burns the dials in and writes an MP4, using your GPU where it can. When the Edit tab has clips on its timeline, the export follows the timeline, with its titles, transitions, music and voiceovers.
 
-- **Trim:** go to a point in a clip and press **Start here** or **End here**, and untick any clips you don't want.
+- **Advice:** the app reads your clips and suggests the resolution, frame rate, format and data rate that suit most of your footage. One button uses them.
+- **Trim:** without an Edit timeline, go to a point in a clip and press **Start here** or **End here**, and untick any clips you don't want.
 - **Frame shape:** keep the original, or crop to 16:9, 9:16, 1:1, 4:5, 4:3 or 21:9, and slide the crop to frame the shot. Dials are placed in the cropped frame, so nothing gets cut off, and the Design tab shows the same shape.
 - **Quality:** choose the resolution, frame rate, format (H.264, H.265 or AV1, where your PC can write them) and data rate, or keep them the same as the video.
 - **Output:** one joined video or one per clip, with or without the sound.
 
-![The Export tab with a clip trimmed and a 9:16 crop shown over the picture, beside the format settings](docs/screenshots/export.jpg)
+![The Export tab suggesting 4K, 50 fps, H.265 at 100 Mbps from the footage, beside the clips and format settings](docs/screenshots/export.jpg)
 
 HDR footage comes out as standard dynamic range.
 
