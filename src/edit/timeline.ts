@@ -4,6 +4,8 @@
  * Every function here returns a new timeline and leaves the one it was given alone.
  */
 
+import { DEFAULT_TITLE_S, MIN_TITLE_S, TITLE_TEMPLATES, normaliseStyle, type TitleItem, type TitleStyle } from './titles.ts';
+
 /** A stretch of one clip. The same clip can appear many times, cut into pieces. */
 export interface Piece {
   id: string;
@@ -33,11 +35,13 @@ export interface MusicItem {
 export interface Timeline {
   pieces: Piece[];
   music: MusicItem[];
+  /** Text over the picture, on its own track above it. */
+  titles: TitleItem[];
   /** The clips' own sound, 0 to 1. */
   clipVolume: number;
 }
 
-export const EMPTY_TIMELINE: Timeline = { pieces: [], music: [], clipVolume: 1 };
+export const EMPTY_TIMELINE: Timeline = { pieces: [], music: [], titles: [], clipVolume: 1 };
 export const MIN_PIECE_S = 0.2;
 export const DEFAULT_FADE_S = 2;
 
@@ -110,7 +114,7 @@ export function splitAt(t: Timeline, time: number): Timeline {
 }
 
 export function removeItem(t: Timeline, id: string): Timeline {
-  return { ...t, pieces: t.pieces.filter(p => p.id !== id), music: t.music.filter(m => m.id !== id) };
+  return { ...t, pieces: t.pieces.filter(p => p.id !== id), music: t.music.filter(m => m.id !== id), titles: t.titles.filter(m => m.id !== id) };
 }
 
 /** Moves a piece so it ends up at `to` in the list as it is after the piece is taken out. */
@@ -172,6 +176,33 @@ function tidyMusic(m: MusicItem): MusicItem {
   return { ...m, from, to, start: Math.max(0, m.start), volume: clamp(m.volume, 0, 1), fadeIn, fadeOut: clamp(m.fadeOut, 0, length - fadeIn) };
 }
 
+export function addTitle(t: Timeline, start: number, style: TitleStyle = TITLE_TEMPLATES[0], text = 'Your title'): Timeline {
+  const item: TitleItem = { id: newId('t'), start: Math.max(0, start), length: DEFAULT_TITLE_S, text, subtitle: '', style: { ...style } };
+  return { ...t, titles: [...t.titles, item] };
+}
+
+export function changeTitle(t: Timeline, id: string, change: Partial<Omit<TitleItem, 'id'>>): Timeline {
+  return { ...t, titles: t.titles.map(m => (m.id === id ? tidyTitle({ ...m, ...change, style: { ...m.style, ...change.style } }) : m)) };
+}
+
+/** Moves one end of a title. Moving the start keeps the end where it was. */
+export function trimTitle(t: Timeline, id: string, edge: 'from' | 'to', timelineTime: number): Timeline {
+  return {
+    ...t,
+    titles: t.titles.map(m => {
+      if (m.id !== id) return m;
+      const end = m.start + m.length;
+      if (edge === 'to') return tidyTitle({ ...m, length: timelineTime - m.start });
+      const start = clamp(timelineTime, 0, end - MIN_TITLE_S);
+      return tidyTitle({ ...m, start, length: end - start });
+    }),
+  };
+}
+
+function tidyTitle(m: TitleItem): TitleItem {
+  return { ...m, start: Math.max(0, m.start), length: Math.max(MIN_TITLE_S, m.length) };
+}
+
 /** How loud a music item is at a timeline time, with its fades, or 0 if it isn't playing. */
 export function musicGain(m: MusicItem, time: number): number {
   const into = time - m.start;
@@ -198,5 +229,10 @@ export function normaliseTimeline(raw: unknown): Timeline {
       start: finite(m.start) ? m.start : 0, from: finite(m.from) ? m.from : 0, to: finite(m.to) ? m.to : m.duration,
       volume: finite(m.volume) ? m.volume : 0.8, fadeIn: finite(m.fadeIn) ? m.fadeIn : 0, fadeOut: finite(m.fadeOut) ? m.fadeOut : 0,
     }));
-  return { pieces, music, clipVolume: finite(t.clipVolume) ? clamp(t.clipVolume, 0, 1) : 1 };
+  const titles = (Array.isArray(t.titles) ? t.titles : [])
+    .filter(m => m && finite(m.start) && finite(m.length))
+    .map(m => tidyTitle({
+      id: String(m.id || newId('t')), start: m.start, length: m.length, text: String(m.text ?? ''), subtitle: String(m.subtitle ?? ''), style: normaliseStyle(m.style),
+    }));
+  return { pieces, music, titles, clipVolume: finite(t.clipVolume) ? clamp(t.clipVolume, 0, 1) : 1 };
 }

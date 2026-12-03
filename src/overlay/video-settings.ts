@@ -81,3 +81,20 @@ export function videoFilter(size: Size, fps: string, rotation: number, cropX: nu
     ? `${picture}[picture];[1:v]format=rgba[dials];[picture][dials]overlay=eof_action=repeat,format=yuv420p[out]`
     : `${picture},format=yuv420p[out]`;
 }
+
+/** The shortest stretch of a clip worth exporting. Anything less is a rounding error. */
+const MIN_PART_S = 0.05;
+
+/**
+ * Keeps each stretch inside its clip, and drops any left with nothing in it, so the picture
+ * and the sound laid under it run for the same time.
+ */
+export function withinClips<T extends { clip: string; from: number; to: number }>(items: T[], lengthOf: (clip: string) => number): T[] {
+  const lengths = new Map<string, number>();
+  return items.flatMap(item => {
+    if (!lengths.has(item.clip)) lengths.set(item.clip, lengthOf(item.clip));
+    const to = Math.min(item.to, lengths.get(item.clip)!);
+    const from = Math.max(0, item.from);
+    return to - from >= MIN_PART_S ? [{ ...item, from, to }] : [];
+  });
+}

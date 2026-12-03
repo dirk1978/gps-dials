@@ -1,7 +1,9 @@
 import {
-  EMPTY_TIMELINE, addMusic, addPieces, changeMusic, duration, locate, movePiece, musicGain, musicLength,
-  pieceLength, pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type MusicItem, type Piece, type Timeline,
+  EMPTY_TIMELINE, addMusic, addPieces, addTitle, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
+  pieceLength, pieceStarts, removeItem, splitAt, trimMusic, trimPiece, trimTitle, type MusicItem, type Piece, type Timeline,
 } from '../../edit/timeline.ts';
+import { TITLE_TEMPLATES, drawTitle, type Picture, type TitleCtx, type TitleItem, type TitleStyle } from '../../edit/titles.ts';
+import { FONTS } from '../../overlay/template.ts';
 
 export interface BinClip {
   path: string;
@@ -35,6 +37,9 @@ export interface EditHost {
   edited(): void;
   status(text: string): void;
   clock(seconds: number, tenths?: boolean): string;
+  titleStyles(): Promise<TitleStyle[]>;
+  saveTitleStyle(style: TitleStyle): Promise<TitleStyle[]>;
+  deleteTitleStyle(name: string): Promise<TitleStyle[]>;
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -64,6 +69,8 @@ type Drag =
   | { kind: 'piece-trim'; id: string; edge: 'from' | 'to'; startX: number; base: Timeline; original: number }
   | { kind: 'music-move'; id: string; startX: number; moved: boolean; base: Timeline; original: number }
   | { kind: 'music-trim'; id: string; edge: 'from' | 'to'; base: Timeline }
+  | { kind: 'title-move'; id: string; startX: number; moved: boolean; base: Timeline; original: number }
+  | { kind: 'title-trim'; id: string; edge: 'from' | 'to'; base: Timeline }
   | { kind: 'seek' };
 
 export function createEditView(host: EditHost) {
@@ -82,6 +89,12 @@ export function createEditView(host: EditHost) {
 
   const videoHint = $('edit-video-hint');
   const musicHint = $('edit-music-hint');
+  const titleHint = $('edit-title-hint');
+  /** Your own title templates, saved for every project. */
+  let myStyles: TitleStyle[] = [];
+  /** The look the next title starts with: the last one chosen. */
+  let lastStyle: TitleStyle = TITLE_TEMPLATES[0];
+  const logos = new Map<string, HTMLImageElement>();
   const players = [$<HTMLVideoElement>('edit-video-a'), $<HTMLVideoElement>('edit-video-b')];
   let active = 0;
   /** The piece the active player is showing while playing. */
@@ -105,7 +118,7 @@ export function createEditView(host: EditHost) {
     // The pieces may have moved under the player, so it starts again from where it is.
     if (playing) pause();
     time = clamp(time, 0, duration(timeline));
-    if (selected && !timeline.pieces.some(p => p.id === selected) && !timeline.music.some(m => m.id === selected)) selected = null;
+    if (selected && !timeline.pieces.some(p => p.id === selected) && !timeline.music.some(m => m.id === selected) && !timeline.titles.some(m => m.id === selected)) selected = null;
     host.edited();
     prepareAll();
     syncSounds();
@@ -220,11 +233,92 @@ export function createEditView(host: EditHost) {
     showPlayer(active);
   }
 
+  // ---- Titles ----
+
+  function logoFor(dataUrl: string): HTMLImageElement | null {
+    if (!dataUrl) return null;
+    let image = logos.get(dataUrl);
+    if (!image) {
+      image = new Image();
+      image.addEventListener('load', drawTitles);
+      image.src = dataUrl;
+      logos.set(dataUrl, image);
+    }
+    return image.complete && image.naturalWidth > 0 ? image : null;
+  }
+
+  /** The titles showing now, drawn over the picture exactly as the export will draw them. */
+  function drawTitles(): void {
+    const canvas = $<HTMLCanvasElement>('edit-titles');
+    const stage = $('edit-stage');
+    const player = players[active];
+    const at = locate(timeline, time);
+    const preview = at && previews.get(at.piece.path);
+    const sideways = (preview?.rotation ?? 0) % 180 !== 0;
+    const w = player.videoWidth || 16;
+    const h = player.videoHeight || 9;
+    const aspect = sideways ? h / w : w / h;
+    const cssWidth = Math.min(stage.clientWidth, stage.clientHeight * aspect);
+    const cssHeight = cssWidth / aspect;
+    const scale = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.round(cssWidth * scale));
+    const height = Math.max(1, Math.round(cssHeight * scale));
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    canvas.style.width = `${cssWidth}px`;
+    canvas.style.height = `${cssHeight}px`;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, width, height);
+    if (!at) return;
+    for (const title of timeline.titles) {
+      drawTitle(ctx as unknown as TitleCtx, title, width, height, time - title.start, logoFor(title.style.logo) as unknown as Picture | null);
+    }
+  }
+
+  function addTitleHere(): void {
+    if (timeline.pieces.length === 0) {
+      host.status('Add clips to the timeline first, then titles over them.');
+      return;
+    }
+    const next = addTitle(timeline, Math.min(time, Math.max(0, duration(timeline) - 1)), lastStyle);
+    selected = next.titles.at(-1)!.id;
+    commit(next);
+    host.status('Added a title. Type your words on the right, and drag it on the timeline to move it.');
+  }
+
+  async function loadStyles(): Promise<void> {
+    myStyles = await host.titleStyles();
+    renderTemplates();
+  }
+
+  function renderTemplates(): void {
+    const select = $<HTMLSelectElement>('edit-title-template');
+    const group = (label: string, styles: TitleStyle[], prefix: string) => {
+      const g = document.createElement('optgroup');
+      g.label = label;
+      g.append(...styles.map(s => {
+        const option = document.createElement('option');
+        option.value = `${prefix}${s.name}`;
+        option.textContent = s.name;
+        return option;
+      }));
+      return g;
+    };
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Choose a template';
+    select.replaceChildren(placeholder, group('Built in', TITLE_TEMPLATES, 'b:'), ...(myStyles.length ? [group('Mine', myStyles, 'm:')] : []));
+    $<HTMLButtonElement>('edit-title-forget').disabled = myStyles.length === 0;
+  }
+
   function seek(to: number): void {
     const wasPlaying = playing;
     if (wasPlaying) pause();
     time = clamp(to, 0, duration(timeline));
     void showFrame();
+    drawTitles();
     syncSounds();
     renderPlayhead();
     if (wasPlaying) void play();
@@ -281,6 +375,7 @@ export function createEditView(host: EditHost) {
     syncSounds();
     renderTime();
     renderPlayhead(true);
+    drawTitles();
     requestAnimationFrame(tick);
   }
 
@@ -498,6 +593,22 @@ export function createEditView(host: EditHost) {
     return block;
   }
 
+  function titleBlock(t: TitleItem): HTMLElement {
+    const block = document.createElement('div');
+    block.className = 'edit-title';
+    block.dataset.id = t.id;
+    block.style.left = `${x(t.start)}px`;
+    block.style.width = `${Math.max(2, x(t.length))}px`;
+    block.style.setProperty('--title-accent', t.style.accent);
+    if (t.id === selected) block.classList.add('selected');
+    block.title = `${t.text}\nAt ${host.clock(t.start, true)} for ${host.clock(t.length, true)}`;
+    const label = document.createElement('span');
+    label.className = 'edit-label';
+    label.textContent = `T  ${t.text.split('\n')[0] || 'Title'}`;
+    block.append(label, edge('from'), edge('to'));
+    return block;
+  }
+
   function edge(which: 'from' | 'to'): HTMLElement {
     const handle = document.createElement('span');
     handle.className = `edit-edge ${which}`;
@@ -508,7 +619,7 @@ export function createEditView(host: EditHost) {
   function render(): void {
     if (!visible) return;
     const length = duration(timeline);
-    const musicEnd = Math.max(0, ...timeline.music.map(m => m.start + musicLength(m)));
+    const musicEnd = Math.max(0, ...timeline.music.map(m => m.start + musicLength(m)), ...timeline.titles.map(t => t.start + t.length));
     const width = Math.max($('edit-timeline').clientWidth, x(Math.max(length, musicEnd)) + 200);
     $('edit-lanes').style.width = `${width}px`;
     renderRuler(width);
@@ -519,8 +630,12 @@ export function createEditView(host: EditHost) {
     end.style.left = `${x(length)}px`;
     end.title = 'The video ends here. Music after this point is cut off.';
     $('edit-music-lane').replaceChildren(musicHint, ...timeline.music.map(musicBlock), end);
+    $('edit-title-lane').replaceChildren(titleHint, ...timeline.titles.map(titleBlock));
+    titleHint.hidden = timeline.titles.length > 0;
     const marker = $('edit-drop');
     marker.hidden = dropIndex == null;
+    marker.style.top = `${$('edit-video-lane').offsetTop}px`;
+    marker.style.height = `${$('edit-video-lane').offsetHeight}px`;
     if (dropIndex != null) marker.style.left = `${x(dropIndex < starts.length ? starts[dropIndex] : length)}px`;
     videoHint.hidden = timeline.pieces.length > 0;
     musicHint.hidden = timeline.music.length > 0;
@@ -532,7 +647,7 @@ export function createEditView(host: EditHost) {
     $<HTMLButtonElement>('edit-split').disabled = timeline.pieces.length === 0;
     $<HTMLButtonElement>('edit-delete').disabled = !selected;
     $('edit-summary').textContent = timeline.pieces.length
-      ? `${timeline.pieces.length} piece${timeline.pieces.length === 1 ? '' : 's'}, ${host.clock(length)}${timeline.music.length ? `, ${timeline.music.length} music` : ''}`
+      ? `${timeline.pieces.length} piece${timeline.pieces.length === 1 ? '' : 's'}, ${host.clock(length)}${timeline.music.length ? `, ${timeline.music.length} music` : ''}${timeline.titles.length ? `, ${timeline.titles.length} title${timeline.titles.length === 1 ? '' : 's'}` : ''}`
       : '';
   }
 
@@ -582,9 +697,12 @@ export function createEditView(host: EditHost) {
     const music = timeline.music.find(m => m.id === selected);
     $<HTMLInputElement>('edit-clip-volume').value = String(Math.round(timeline.clipVolume * 100));
     $('edit-clip-volume-value').textContent = `${Math.round(timeline.clipVolume * 100)}%`;
+    const title = timeline.titles.find(t => t.id === selected);
     $('edit-piece-panel').hidden = !piece;
     $('edit-music-panel').hidden = !music;
-    $('edit-nothing').hidden = Boolean(piece || music);
+    $('edit-title-panel').hidden = !title;
+    $('edit-nothing').hidden = Boolean(piece || music || title);
+    if (title) renderTitlePanel(title);
     if (piece) {
       $('edit-piece-name').textContent = nameOf(piece.path);
       $('edit-piece-range').textContent = `Uses ${host.clock(piece.from, true)} to ${host.clock(piece.to, true)} of the clip, ${host.clock(pieceLength(piece), true)} long.`;
@@ -605,11 +723,46 @@ export function createEditView(host: EditHost) {
     }
   }
 
+  function renderTitlePanel(t: TitleItem): void {
+    const focused = document.activeElement;
+    const put = (id: string, value: string | number | boolean) => {
+      const input = $<HTMLInputElement>(id);
+      if (focused === input) return;
+      if (input.type === 'checkbox') input.checked = Boolean(value);
+      else input.value = typeof value === 'number' ? String(Number(value.toFixed(2))) : String(value);
+    };
+    put('edit-title-text', t.text);
+    put('edit-title-sub', t.subtitle);
+    put('edit-title-start', t.start);
+    put('edit-title-length', t.length);
+    const s = t.style;
+    put('edit-title-place', s.place);
+    put('edit-title-shape', s.shape);
+    put('edit-title-font', s.font);
+    put('edit-title-size', Math.round(s.size * 1000) / 10);
+    put('edit-title-text-colour', s.textColor);
+    put('edit-title-sub-colour', s.subColor);
+    put('edit-title-accent', s.accent);
+    put('edit-title-panel-colour', s.panel);
+    put('edit-title-panel-opacity', Math.round(s.panelOpacity * 100));
+    put('edit-title-spacing', Math.round(s.spacing * 100));
+    put('edit-title-bold', s.bold);
+    put('edit-title-italic', s.italic);
+    put('edit-title-upper', s.uppercase);
+    put('edit-title-shadow', s.shadow);
+    put('edit-title-in', s.motionIn);
+    put('edit-title-out', s.motionOut);
+    put('edit-title-motion-time', s.motionTime);
+    if (focused !== $('edit-title-template-name')) $<HTMLInputElement>('edit-title-template-name').value = s.name;
+    $('edit-title-logo-note').textContent = s.logo ? 'A picture is shown beside the text.' : 'None. PNG with a clear background works best.';
+    $<HTMLButtonElement>('edit-title-logo-remove').disabled = !s.logo;
+  }
+
   // ---- Pointer work on the timeline ----
 
   function pieceAt(target: EventTarget | null): { block: HTMLElement; edge: 'from' | 'to' | null } | null {
     const el = target as HTMLElement | null;
-    const block = el?.closest<HTMLElement>('.edit-piece, .edit-music');
+    const block = el?.closest<HTMLElement>('.edit-piece, .edit-music, .edit-title');
     if (!block) return null;
     return { block, edge: (el?.dataset.edge as 'from' | 'to' | undefined) ?? null };
   }
@@ -643,7 +796,13 @@ export function createEditView(host: EditHost) {
     selected = id;
     const piece = timeline.pieces.find(p => p.id === id);
     const music = timeline.music.find(m => m.id === id);
-    if (piece) {
+    const title = timeline.titles.find(m => m.id === id);
+    if (title) {
+      lastStyle = title.style;
+      drag = hit.edge
+        ? { kind: 'title-trim', id, edge: hit.edge, base: timeline }
+        : { kind: 'title-move', id, startX: event.clientX, moved: false, base: timeline, original: title.start };
+    } else if (piece) {
       drag = hit.edge
         ? { kind: 'piece-trim', id, edge: hit.edge, startX: event.clientX, base: timeline, original: piece[hit.edge] }
         : { kind: 'piece-move', id, startX: event.clientX, moved: false, base: timeline };
@@ -710,6 +869,20 @@ export function createEditView(host: EditHost) {
       timeline = trimMusic(drag.base, drag.id, drag.edge, timeAtX(event.clientX));
       render();
     }
+    if (drag.kind === 'title-move') {
+      const delta = (event.clientX - drag.startX) / pps;
+      if (!drag.moved && Math.abs(event.clientX - drag.startX) < DRAG_START_PX) return;
+      drag.moved = true;
+      timeline = changeTitle(drag.base, drag.id, { start: snapToCut(Math.max(0, drag.original + delta)) });
+      render();
+      drawTitles();
+      return;
+    }
+    if (drag.kind === 'title-trim') {
+      timeline = trimTitle(drag.base, drag.id, drag.edge, snapToCut(timeAtX(event.clientX)));
+      render();
+      drawTitles();
+    }
   }
 
   /** Music starting close to a cut or the start snaps to it, which is usually what's wanted. */
@@ -739,7 +912,7 @@ export function createEditView(host: EditHost) {
       render();
       return;
     }
-    if (finished.kind === 'music-move' && !finished.moved) {
+    if ((finished.kind === 'music-move' || finished.kind === 'title-move') && !finished.moved) {
       render();
       return;
     }
@@ -822,6 +995,115 @@ export function createEditView(host: EditHost) {
     setZoom(MIN_PPS * (MAX_PPS / MIN_PPS) ** f);
   });
   $('edit-piece-remove').addEventListener('click', removeSelected);
+  $('edit-add-title').addEventListener('click', addTitleHere);
+  $('edit-title-remove').addEventListener('click', removeSelected);
+
+  const selectedTitle = () => timeline.titles.find(t => t.id === selected) ?? null;
+  /** A title box changes the preview as you type or drag, and counts as one change for undo. */
+  let titleBase: Timeline | null = null;
+  const titleField = (id: string, read: (input: HTMLInputElement) => Partial<Omit<TitleItem, 'id'>>, event = 'input') => {
+    const input = $<HTMLInputElement>(id);
+    const apply = () => {
+      const t = selectedTitle();
+      if (!t) return;
+      titleBase ??= timeline;
+      const change = read(input);
+      timeline = changeTitle(timeline, t.id, change);
+      if (change.style) lastStyle = timeline.titles.find(m => m.id === t.id)!.style;
+      render();
+      drawTitles();
+    };
+    input.addEventListener(event, apply);
+    input.addEventListener('change', () => {
+      if (event !== 'change') apply();
+      if (titleBase && titleBase !== timeline) commit(timeline, titleBase);
+      titleBase = null;
+    });
+  };
+  const styled = (id: string, read: (input: HTMLInputElement) => Partial<TitleStyle>, event = 'input') => titleField(id, input => ({ style: { ...selectedTitle()!.style, ...read(input) } }), event);
+  titleField('edit-title-text', input => ({ text: input.value }));
+  titleField('edit-title-sub', input => ({ subtitle: input.value }));
+  titleField('edit-title-start', input => ({ start: Math.max(0, Number(input.value) || 0) }));
+  titleField('edit-title-length', input => ({ length: Number(input.value) || 0 }));
+  styled('edit-title-place', input => ({ place: input.value as TitleStyle['place'] }), 'change');
+  styled('edit-title-shape', input => ({ shape: input.value as TitleStyle['shape'] }), 'change');
+  styled('edit-title-font', input => ({ font: input.value }), 'change');
+  styled('edit-title-size', input => ({ size: Number(input.value) / 100 }));
+  styled('edit-title-text-colour', input => ({ textColor: input.value }));
+  styled('edit-title-sub-colour', input => ({ subColor: input.value }));
+  styled('edit-title-accent', input => ({ accent: input.value }));
+  styled('edit-title-panel-colour', input => ({ panel: input.value }));
+  styled('edit-title-panel-opacity', input => ({ panelOpacity: Number(input.value) / 100 }));
+  styled('edit-title-spacing', input => ({ spacing: Number(input.value) / 100 }));
+  styled('edit-title-bold', input => ({ bold: input.checked }), 'change');
+  styled('edit-title-italic', input => ({ italic: input.checked }), 'change');
+  styled('edit-title-upper', input => ({ uppercase: input.checked }), 'change');
+  styled('edit-title-shadow', input => ({ shadow: input.checked }), 'change');
+  styled('edit-title-in', input => ({ motionIn: input.value as TitleStyle['motionIn'] }), 'change');
+  styled('edit-title-out', input => ({ motionOut: input.value as TitleStyle['motionOut'] }), 'change');
+  styled('edit-title-motion-time', input => ({ motionTime: Math.max(0, Number(input.value) || 0) }));
+
+  $<HTMLSelectElement>('edit-title-font').append(...FONTS.map(font => {
+    const option = document.createElement('option');
+    option.value = font;
+    option.textContent = font;
+    return option;
+  }));
+
+  $<HTMLSelectElement>('edit-title-template').addEventListener('change', event => {
+    const select = event.target as HTMLSelectElement;
+    const t = selectedTitle();
+    const [kind, ...rest] = select.value.split(':');
+    const name = rest.join(':');
+    const style = (kind === 'm' ? myStyles : TITLE_TEMPLATES).find(s => s.name === name);
+    select.value = '';
+    if (!t || !style) return;
+    lastStyle = style;
+    commit(changeTitle(timeline, t.id, { style: { ...style } }));
+  });
+
+  $('edit-title-save').addEventListener('click', async () => {
+    const t = selectedTitle();
+    if (!t) return;
+    const name = $<HTMLInputElement>('edit-title-template-name').value.trim() || 'My title';
+    myStyles = await host.saveTitleStyle({ ...t.style, name });
+    renderTemplates();
+    commit(changeTitle(timeline, t.id, { style: { ...t.style, name } }));
+    host.status(`Saved "${name}" with your templates. It's ready in every project.`);
+  });
+  $('edit-title-forget').addEventListener('click', async () => {
+    const name = $<HTMLInputElement>('edit-title-template-name').value.trim();
+    if (!myStyles.some(s => s.name === name)) {
+      host.status(`"${name}" isn't one of your saved templates. Pick it from the list first.`);
+      return;
+    }
+    myStyles = await host.deleteTitleStyle(name);
+    renderTemplates();
+    host.status(`Deleted your template "${name}". Titles already using it keep their look.`);
+  });
+  $('edit-title-apply-all').addEventListener('click', () => {
+    const t = selectedTitle();
+    if (!t || timeline.titles.length < 2) return;
+    commit({ ...timeline, titles: timeline.titles.map(m => ({ ...m, style: { ...t.style } })) });
+    host.status(`Every title now has this look.`);
+  });
+  $<HTMLInputElement>('edit-title-logo').addEventListener('change', event => {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    const t = selectedTitle();
+    input.value = '';
+    if (!file || !t) return;
+    const reader = new FileReader();
+    reader.addEventListener('load', () => {
+      commit(changeTitle(timeline, t.id, { style: { ...t.style, logo: String(reader.result) } }));
+      lastStyle = selectedTitle()?.style ?? lastStyle;
+    });
+    reader.readAsDataURL(file);
+  });
+  $('edit-title-logo-remove').addEventListener('click', () => {
+    const t = selectedTitle();
+    if (t) commit(changeTitle(timeline, t.id, { style: { ...t.style, logo: '' } }));
+  });
   $('edit-music-remove').addEventListener('click', removeSelected);
 
   // Sliders change as they move, but count as one change for undo.
@@ -852,6 +1134,7 @@ export function createEditView(host: EditHost) {
     const at = locate(timeline, time);
     const preview = at && previews.get(at.piece.path);
     if (preview) players.forEach(p => orient(p, preview.rotation));
+    drawTitles();
   }).observe($('edit-pane'));
 
   /** Boxes you type into keep their keys. Sliders and buttons don't, so Space still plays after using one. */
@@ -880,6 +1163,7 @@ export function createEditView(host: EditHost) {
         if (playing) pause();
         else void play();
       } else if (key === 's') split();
+      else if (key === 't') addTitleHere();
       else if (key === 'delete' || key === 'backspace') removeSelected();
       else if (key === ',' || key === 'arrowleft') frameStep(event.shiftKey ? -10 : -1);
       else if (key === '.' || key === 'arrowright') frameStep(event.shiftKey ? 10 : 1);
@@ -892,12 +1176,14 @@ export function createEditView(host: EditHost) {
     },
     show(): void {
       visible = true;
+      if (!myStyles.length) void loadStyles();
       renderBin();
       prepareAll();
       requestAnimationFrame(() => {
         if (!fitted && timeline.pieces.length) fit();
         else render();
         void showFrame();
+        renderTemplates();
       });
     },
     hide(): void {
@@ -908,6 +1194,7 @@ export function createEditView(host: EditHost) {
       if (visible) renderBin();
     },
     timeline: () => timeline,
+    addMusic: (path: string, at = time) => addMusicFile(path, at),
     restore(saved: Timeline): void {
       timeline = saved;
       past = [];

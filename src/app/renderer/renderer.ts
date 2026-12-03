@@ -9,7 +9,8 @@ import { createCompareView, type CompareApi, type SourceItem } from './compare-v
 import { createEditor } from './editor.ts';
 import { createEditView } from './edit-view.ts';
 import { createExportView, type Cut, type VideoPlan } from './export-view.ts';
-import { EMPTY_TIMELINE } from '../../edit/timeline.ts';
+import { EMPTY_TIMELINE, pieceStarts, type Timeline } from '../../edit/timeline.ts';
+import { titlesDuring, type TitleStyle } from '../../edit/titles.ts';
 import type { ClipSensors } from '../../devices/types.ts';
 import { allDials } from '../../activities/showcase.ts';
 import { CHANNELS, type ChannelId } from '../../overlay/channels.ts';
@@ -70,6 +71,9 @@ declare global {
     gpsDials: CompareApi & {
       pickFile(kind: 'clip' | 'track' | 'audio'): Promise<string | null>;
       loadAudio(path: string): Promise<{ path: string; name: string; duration: number; url: string }>;
+      titleStyles(): Promise<TitleStyle[]>;
+      saveTitleStyle(style: TitleStyle): Promise<TitleStyle[]>;
+      deleteTitleStyle(name: string): Promise<TitleStyle[]>;
       pickFolder(): Promise<string | null>;
       scanFolder(dir: string): Promise<{ clips: FolderClip[]; tracks: FolderTrack[] }>;
       tracksNear(clip: string, clockTime: number): Promise<FolderTrack[]>;
@@ -127,6 +131,9 @@ declare global {
       importLayoutFile(path: string): Promise<void>;
       selectWidget(id: string | null): void;
       state(): unknown;
+      /** For scripts and tests: the Edit tab's timeline, after putting `next` in place if given. */
+      editTimeline(next?: Timeline): Timeline;
+      addMusic(path: string, at?: number): Promise<void>;
     };
   }
 }
@@ -526,7 +533,11 @@ const exportView = createExportView({
   items: kept => {
     const pieces = editView.timeline().pieces;
     // A timeline made on the Edit tab decides what goes in, and in what order.
-    if (pieces.length) return pieces.map(p => videoItem(p.path, { from: p.from, to: p.to }));
+    if (pieces.length) {
+      const edit = editView.timeline();
+      const starts = pieceStarts(edit);
+      return pieces.map((p, i) => ({ ...videoItem(p.path, { from: p.from, to: p.to }), titles: titlesDuring(edit.titles, starts[i], starts[i] + p.to - p.from) }));
+    }
     const list = clipsForTrack().length ? clipsForTrack() : folderClips;
     return list.flatMap(c => {
       const part = kept(c);
@@ -536,7 +547,8 @@ const exportView = createExportView({
   },
   timeline: () => {
     const pieces = editView.timeline().pieces;
-    return pieces.length ? { pieces: pieces.length, seconds: pieces.reduce((sum, p) => sum + p.to - p.from, 0) } : null;
+    const edit = editView.timeline();
+    return pieces.length ? { pieces: pieces.length, seconds: pieces.reduce((sum, p) => sum + p.to - p.from, 0), music: edit.music.length, titles: edit.titles.length } : null;
   },
   canHaveDials: () => sessionResults.size > 0 || clipStart != null,
   plan: (item, settings) => api.videoPlan(item, settings),
@@ -572,6 +584,9 @@ const editView = createEditView({
   edited: markDirty,
   status: setStatus,
   clock: (seconds, tenths) => clockText(seconds, tenths),
+  titleStyles: () => api.titleStyles(),
+  saveTitleStyle: style => api.saveTitleStyle(style),
+  deleteTitleStyle: name => api.deleteTitleStyle(name),
 });
 
 /** Every recording that overlaps the current one in time. */
@@ -1645,6 +1660,14 @@ window.app = {
   template: () => template,
   importLayoutFile: async path => bringInLayout(await api.importLayoutPath(path)),
   selectWidget: id => editor.select(id),
+  editTimeline: next => {
+    if (next) {
+      editView.restore(next);
+      if (mode === 'edit') editView.show();
+    }
+    return editView.timeline();
+  },
+  addMusic: (path, at) => editView.addMusic(path, at),
   state: () => ({ clipStart, method, confident, trackTime, videoTime: video.currentTime, readyState: video.readyState, videoWidth: video.videoWidth, videoError: video.error?.message ?? null, rotation: rotation(), upsideDown: clip?.upsideDown, fileRotation: clip?.fileRotation }),
 };
 window.addEventListener('resize', () => {

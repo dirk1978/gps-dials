@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_VIDEO, frameAspect, outputFps, outputKbps, outputSize, videoFilter, type VideoSettings } from './video-settings.ts';
+import { DEFAULT_VIDEO, frameAspect, outputFps, outputKbps, outputSize, videoFilter, withinClips, type VideoSettings } from './video-settings.ts';
 
 const uhd = { width: 3840, height: 2160 };
 const set = (changes: Partial<VideoSettings>) => ({ ...DEFAULT_VIDEO, ...changes });
@@ -46,4 +46,12 @@ test('puts the dials on after the crop', () => {
   assert.ok(filter.startsWith('[0:v]hflip,vflip,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920:(iw-ow)*0.25:(ih-oh)*0.5'));
   assert.ok(filter.indexOf('crop=') < filter.indexOf('overlay='));
   assert.equal(videoFilter(uhd, '30', 0, 0.5, 0.5, false).includes('overlay'), false);
+});
+
+test('keeps every stretch inside its clip, dropping any that fall past the end', () => {
+  const items = [{ clip: 'a', from: 20, to: 26 }, { clip: 'a', from: 38, to: 44 }, { clip: 'a', from: 50, to: 54 }, { clip: 'b', from: -1, to: 3 }];
+  const asked: string[] = [];
+  const kept = withinClips(items, clip => { asked.push(clip); return clip === 'a' ? 40 : 10; });
+  assert.deepEqual(kept, [{ clip: 'a', from: 20, to: 26 }, { clip: 'a', from: 38, to: 40 }, { clip: 'b', from: 0, to: 3 }]);
+  assert.deepEqual(asked, ['a', 'b']);
 });

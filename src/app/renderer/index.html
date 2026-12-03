@@ -134,6 +134,7 @@
         <div class="button-row edit-bin-tools">
           <button id="edit-add-all" title="Put every clip on the timeline in the order they were filmed">Add all to timeline</button>
           <button id="edit-add-music" title="Add a music file at the playhead. You can also drop music files onto the music track.">Add music</button>
+          <button id="edit-add-title" title="Add a title at the playhead (T)">Add title</button>
         </div>
         <p class="hint edit-bin-hint">Drag clips onto the timeline, or double-click one to add it to the end.</p>
         <ul id="edit-bin" class="edit-bin"></ul>
@@ -143,6 +144,7 @@
         <div class="stage" id="edit-stage">
           <video id="edit-video-a" preload="auto"></video>
           <video id="edit-video-b" preload="auto"></video>
+          <canvas id="edit-titles" aria-label="Titles"></canvas>
           <div id="edit-empty" class="empty">Add clips to the timeline to start editing</div>
           <div id="edit-waiting" class="empty" hidden>Preparing this clip's preview</div>
         </div>
@@ -186,17 +188,73 @@
           </div>
           <button id="edit-music-remove">Remove music</button>
         </div>
+        <div id="edit-title-panel" hidden>
+          <h2>Title</h2>
+          <label>Words <textarea id="edit-title-text" rows="2" spellcheck="true"></textarea></label>
+          <label>Second line <input id="edit-title-sub" type="text" placeholder="Optional"></label>
+          <div class="export-pair">
+            <label>Starts at (s) <input id="edit-title-start" type="number" min="0" step="0.1"></label>
+            <label>Shown for (s) <input id="edit-title-length" type="number" min="0.5" step="0.5"></label>
+          </div>
+          <label>Template <select id="edit-title-template"></select></label>
+          <h3>Look</h3>
+          <div class="export-pair">
+            <label>Where <select id="edit-title-place">
+              <option value="lower-left">Lower left</option><option value="lower-centre">Lower middle</option><option value="centre">Middle</option>
+              <option value="top-left">Top left</option><option value="top-centre">Top middle</option><option value="top-right">Top right</option><option value="bottom-right">Bottom right</option>
+            </select></label>
+            <label>Shape <select id="edit-title-shape">
+              <option value="none">Just text</option><option value="panel">Panel</option><option value="bar">Panel with a side bar</option>
+              <option value="pill">Rounded tag</option><option value="underline">Underlined</option><option value="frame">Outlined</option>
+            </select></label>
+          </div>
+          <label>Font <select id="edit-title-font"></select></label>
+          <label class="edit-slider">Size <input id="edit-title-size" type="range" min="2" max="25" step="0.5"></label>
+          <label class="edit-slider">Letter spacing <input id="edit-title-spacing" type="range" min="0" max="50" step="1"></label>
+          <div class="edit-checks">
+            <label class="check"><input id="edit-title-bold" type="checkbox"> Bold</label>
+            <label class="check"><input id="edit-title-italic" type="checkbox"> Italic</label>
+            <label class="check"><input id="edit-title-upper" type="checkbox"> Capitals</label>
+            <label class="check"><input id="edit-title-shadow" type="checkbox"> Shadow</label>
+          </div>
+          <div class="edit-colours">
+            <label>Words <input id="edit-title-text-colour" type="color"></label>
+            <label>Second line <input id="edit-title-sub-colour" type="color"></label>
+            <label>Accent <input id="edit-title-accent" type="color"></label>
+            <label>Panel <input id="edit-title-panel-colour" type="color"></label>
+          </div>
+          <label class="edit-slider">Panel opacity <input id="edit-title-panel-opacity" type="range" min="0" max="100" step="1"></label>
+          <label>Logo or picture <input id="edit-title-logo" type="file" accept="image/png,image/jpeg,image/svg+xml,image/webp"></label>
+          <p id="edit-title-logo-note" class="hint"></p>
+          <button id="edit-title-logo-remove">Remove picture</button>
+          <h3>Motion</h3>
+          <div class="export-pair">
+            <label>Comes in <select id="edit-title-in"><option value="none">Cut straight in</option><option value="fade">Fade</option><option value="slide-up">Slide up</option><option value="slide-left">Slide from the left</option><option value="slide-right">Slide from the right</option><option value="wipe">Wipe</option><option value="pop">Pop</option><option value="typewriter">Type out</option></select></label>
+            <label>Goes out <select id="edit-title-out"><option value="none">Cut straight in</option><option value="fade">Fade</option><option value="slide-up">Slide up</option><option value="slide-left">Slide from the left</option><option value="slide-right">Slide from the right</option><option value="wipe">Wipe</option><option value="pop">Pop</option><option value="typewriter">Fade (typed titles)</option></select></label>
+          </div>
+          <label>Motion takes (s) <input id="edit-title-motion-time" type="number" min="0" max="5" step="0.1"></label>
+          <h3>Your templates</h3>
+          <p class="hint">Save this look, logo and all, to use in any project. Saving with a name you've used replaces it.</p>
+          <label>Name <input id="edit-title-template-name" type="text" maxlength="40"></label>
+          <div class="button-row">
+            <button id="edit-title-save">Save as my template</button>
+            <button id="edit-title-forget">Delete template</button>
+            <button id="edit-title-apply-all" title="Give every title on the timeline this look">Use on every title</button>
+          </div>
+          <button id="edit-title-remove">Remove title</button>
+        </div>
         <div id="edit-nothing">
           <h2>Editing</h2>
           <ul class="hint edit-keys">
             <li><b>Space</b> play or pause</li>
             <li><b>S</b> split at the playhead</li>
+            <li><b>T</b> add a title at the playhead</li>
             <li><b>Delete</b> remove what's selected</li>
             <li><b>, .</b> or arrows: one frame (Shift for 10)</li>
             <li><b>Ctrl+wheel</b> or <b>+ -</b> zoom the timeline</li>
             <li><b>Ctrl+Z</b> undo</li>
           </ul>
-          <p class="hint">When the timeline has clips, Export makes the video from it, with the music mixed in.</p>
+          <p class="hint">When the timeline has clips, Export makes the video from it, with the titles drawn on and the music mixed in.</p>
         </div>
       </aside>
 
@@ -211,6 +269,7 @@
         <div id="edit-timeline" class="edit-timeline">
           <div id="edit-lanes" class="edit-lanes">
             <div id="edit-ruler" class="edit-ruler"></div>
+            <div id="edit-title-lane" class="edit-lane titles"><span id="edit-title-hint" class="lane-hint">Titles: press Add title or T</span></div>
             <div id="edit-video-lane" class="edit-lane video"><span id="edit-video-hint" class="lane-hint">Drag clips here</span></div>
             <div id="edit-music-lane" class="edit-lane music"><span id="edit-music-hint" class="lane-hint">Drop music here</span></div>
             <div id="edit-drop" class="edit-drop" hidden></div>

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { audibleMusic, mixArgs } from './mix.ts';
 import {
   EMPTY_TIMELINE, MIN_PIECE_S, addMusic, addPieces, changeMusic, duration, locate, movePiece, musicGain, normaliseTimeline,
-  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline,
+  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle,
 } from './timeline.ts';
 
 const three = (): Timeline => addPieces(EMPTY_TIMELINE, [
@@ -113,4 +113,29 @@ test('no sound at all still makes a file', () => {
   const args = mixArgs({ input: 'in.mp4', hasAudio: false, clipVolume: 1, music: [], duration: 10, output: 'out.mp4' });
   assert.ok(args.includes('-an'));
   assert.ok(!args.includes('-filter_complex'));
+});
+
+test('adds, changes and trims titles, and removes them like anything else', () => {
+  let t = addTitle({ ...EMPTY_TIMELINE }, 5);
+  const [title] = t.titles;
+  assert.equal(title.start, 5);
+  assert.equal(title.length, 4);
+  t = changeTitle(t, title.id, { text: 'Day one', style: { ...title.style, accent: '#00ff00' } });
+  assert.equal(t.titles[0].text, 'Day one');
+  assert.equal(t.titles[0].style.accent, '#00ff00');
+  assert.equal(t.titles[0].style.place, title.style.place);
+  t = trimTitle(t, title.id, 'from', 7);
+  assert.deepEqual([t.titles[0].start, t.titles[0].length], [7, 2]);
+  t = trimTitle(t, title.id, 'to', 7.1);
+  assert.equal(t.titles[0].length, 0.5);
+  t = removeItem(t, title.id);
+  assert.equal(t.titles.length, 0);
+});
+
+test('a saved project without titles still opens, and broken titles are dropped', () => {
+  assert.deepEqual(normaliseTimeline({ pieces: [], music: [] }).titles, []);
+  const kept = normaliseTimeline({ titles: [{ start: 1, length: 3, text: 'Hi', style: { place: 'centre', size: 'big' } }, { text: 'no time' }] }).titles;
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0].style.place, 'centre');
+  assert.equal(typeof kept[0].style.size, 'number');
 });

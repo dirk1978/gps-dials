@@ -15,6 +15,8 @@ import {
 import { TERRAIN_CREDIT, fetchTerrain } from '../compare/terrain.ts';
 import type { Template } from '../overlay/template.ts';
 import { emptyFolder, folderSize, removeSyncNotes } from './cache.ts';
+import { deleteTitleStyle, readTitleStyles, saveTitleStyle } from './title-styles.ts';
+import type { TitleStyle } from '../edit/titles.ts';
 import { scanFolder, tracksNear } from './folder.ts';
 import { deleteLayout, importLayout, listLayouts, loadLayout, loadWorkingCopy, saveLayout, saveWorkingCopy } from './layouts.ts';
 import { bestVideoEncoder } from '../overlay/encoders.ts';
@@ -247,6 +249,11 @@ function registerIpc(): void {
     if (what.maps) await session.defaultSession.clearCache();
     return { freed: previews.freed + maps.freed, left: previews.left + maps.left, notes: removeSyncNotes(what.clips) };
   });
+
+  const titleStylesFile = () => join(app.getPath('userData'), 'title-styles.json');
+  ipcMain.handle('title-styles', () => readTitleStyles(titleStylesFile()));
+  ipcMain.handle('save-title-style', (_event, style: TitleStyle) => saveTitleStyle(titleStylesFile(), style));
+  ipcMain.handle('delete-title-style', (_event, name: string) => deleteTitleStyle(titleStylesFile(), name));
 
   ipcMain.handle('pick-folder', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(window, { properties: ['openDirectory'] });

@@ -5,11 +5,12 @@ import { basename, dirname, extname, join } from 'node:path';
 import { utilityProcess, type UtilityProcess } from 'electron';
 import { mixArgs } from '../edit/mix.ts';
 import type { MusicItem } from '../edit/timeline.ts';
+import type { VideoJob } from '../overlay/composite.ts';
 import { bestVideoEncoder, encoderArgs } from '../overlay/encoders.ts';
 import { clipGeometry } from '../overlay/export.ts';
 import { FORMAT_EXTENSIONS, type OverlayFormat } from '../overlay/formats.ts';
 import type { Template } from '../overlay/template.ts';
-import { outputFps, outputKbps, outputSize, type VideoSettings } from '../overlay/video-settings.ts';
+import { outputFps, outputKbps, outputSize, withinClips, type VideoSettings } from '../overlay/video-settings.ts';
 
 /** Enough to use the CPU well without starving the rest of the machine. */
 const PARALLEL = 3;
@@ -109,6 +110,8 @@ export async function renderBatch(workerPath: string, batch: OverlayBatch, repor
 }
 
 export interface VideoItem {
+  /** Titles over this stretch, from the Edit tab. */
+  titles?: VideoJob['titles'];
   clip: string;
   clipStart: number | null;
   from: number;
@@ -159,7 +162,10 @@ async function joinParts(parts: string[], outPath: string): Promise<void> {
 }
 
 /** One finished video from every clip's kept stretch, or one for each. */
-export async function exportVideo(workerPath: string, batch: VideoBatch, report: (p: BatchProgress) => void): Promise<{ done: number; failed: number; cancelled: boolean; missingTiles: number; outPath: string }> {
+export async function exportVideo(workerPath: string, asked: VideoBatch, report: (p: BatchProgress) => void): Promise<{ done: number; failed: number; cancelled: boolean; missingTiles: number; outPath: string }> {
+  // A piece past the end of its clip would leave the sound running on after the picture.
+  const batch = { ...asked, items: withinClips(asked.items, clip => clipGeometry(clip).duration) };
+  if (batch.items.length === 0) throw new Error('Nothing to export: every piece is past the end of its clip.');
   cancelled = false;
   missingTiles = 0;
   const plan = planVideo(batch.items[0], batch.settings);
