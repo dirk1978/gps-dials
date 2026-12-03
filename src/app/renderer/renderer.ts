@@ -15,6 +15,7 @@ import type { ClipSensors } from '../../devices/types.ts';
 import { allDials } from '../../activities/showcase.ts';
 import { CHANNELS, type ChannelId } from '../../overlay/channels.ts';
 import type { VideoCodec, VideoSettings } from '../../overlay/video-settings.ts';
+import type { ClipFacts } from '../../overlay/advice.ts';
 import type { ActivityKind } from '../../activity/types.ts';
 import { clipStartFromPin, indexAtTime, nearestIndex, positionAt, type TrackColumns } from '../../sync/timeline.ts';
 import { fitsTheDay } from '../../sync/consensus.ts';
@@ -108,6 +109,7 @@ declare global {
       exportOverlays(batch: OverlayBatch): Promise<{ done: number; failed: number; cancelled: boolean; outDir: string; missingTiles: number }>;
       cancelOverlays(): Promise<void>;
       videoCodecs(): Promise<{ codec: VideoCodec; label: string }[]>;
+      clipFacts(clip: string): Promise<Omit<ClipFacts, 'seconds'>>;
       videoPlan(item: VideoItem, settings: VideoSettings): Promise<VideoPlan>;
       pickVideoSave(name: string): Promise<string | null>;
       exportVideo(batch: VideoBatch): Promise<{ done: number; failed: number; cancelled: boolean; missingTiles: number; outPath: string }>;
@@ -564,6 +566,7 @@ const exportView = createExportView({
   canHaveDials: () => sessionResults.size > 0 || clipStart != null,
   plan: (item, settings) => api.videoPlan(item, settings),
   codecs: () => api.videoCodecs(),
+  clipFacts: clip => api.clipFacts(clip),
   run: runVideoExport,
   cancel: () => api.cancelOverlays(),
   changed: renderOverlayPreview,

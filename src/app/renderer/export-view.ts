@@ -1,4 +1,5 @@
 import { DEFAULT_VIDEO, frameAspect, type VideoCodec, type VideoSettings } from '../../overlay/video-settings.ts';
+import { adviseExport, type Advice, type ClipFacts } from '../../overlay/advice.ts';
 import type { VideoItem } from '../overlay-queue.ts';
 
 export interface Cut {
@@ -32,6 +33,7 @@ export interface ExportHost {
   timeline(): { pieces: number; seconds: number; music: number; voice: number; titles: number } | null;
   plan(item: VideoItem, settings: VideoSettings): Promise<VideoPlan>;
   codecs(): Promise<{ codec: VideoCodec; label: string }[]>;
+  clipFacts(clip: string): Promise<Omit<ClipFacts, 'seconds'>>;
   run(items: VideoItem[], settings: VideoSettings, outPath?: string): Promise<void>;
   cancel(): Promise<void>;
   /** The picture's look has changed, or a clip has been trimmed. */
@@ -60,6 +62,33 @@ export function createExportView(host: ExportHost) {
   let running = false;
   let codecsLoaded = false;
   let planRequest = 0;
+  let codecsHere: VideoCodec[] = ['h264'];
+  let advice: Advice | null = null;
+  let adviceRequest = 0;
+
+  /** Works out what most of the video's footage is, from the clips it uses and how much of each. */
+  async function renderAdvice(): Promise<void> {
+    const request = ++adviceRequest;
+    const items = host.items(c => (cutFor(c.path).skip ? null : kept(c)));
+    const facts: ClipFacts[] = [];
+    for (const item of items) {
+      try {
+        facts.push({ ...(await host.clipFacts(item.clip)), seconds: item.to - item.from });
+      } catch {
+        // A clip that can't be read just doesn't count towards the advice.
+      }
+    }
+    if (request !== adviceRequest) return;
+    advice = adviseExport(facts, codecsHere);
+    const card = $('export-advice');
+    card.hidden = !advice || settings.kind !== 'video';
+    if (!advice) return;
+    const matches = (Object.keys(advice.settings) as (keyof Advice['settings'])[]).every(key => settings[key] === advice!.settings[key]);
+    $('export-advice-text').textContent = advice.summary;
+    const use = $<HTMLButtonElement>('export-advice-use');
+    use.disabled = matches;
+    use.textContent = matches ? 'Using these settings' : 'Use these settings';
+  }
 
   const cutFor = (path: string): Cut => cuts.get(path) ?? { from: 0, to: null, skip: false };
   const kept = (clip: ExportClip) => {
@@ -142,6 +171,7 @@ export function createExportView(host: ExportHost) {
   function render(): void {
     renderTrim();
     void renderPlan();
+    void renderAdvice();
   }
 
   function change(next: Partial<VideoSettings>): void {
@@ -197,6 +227,9 @@ export function createExportView(host: ExportHost) {
     }
   }
   $('export-video').addEventListener('click', () => { void start(); });
+  $('export-advice-use').addEventListener('click', () => {
+    if (advice) change({ ...advice.settings });
+  });
 
   return {
     start,
@@ -218,6 +251,7 @@ export function createExportView(host: ExportHost) {
       if (!codecsLoaded) {
         codecsLoaded = true;
         const codecs = await host.codecs();
+        codecsHere = codecs.map(c => c.codec);
         $<HTMLSelectElement>('export-codec').replaceChildren(...codecs.map(({ codec, label }) => {
           const option = document.createElement('option');
           option.value = codec;

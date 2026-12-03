@@ -22,6 +22,7 @@ import { scanFolder, tracksNear } from './folder.ts';
 import { deleteLayout, importLayout, listLayouts, loadLayout, loadWorkingCopy, saveLayout, saveWorkingCopy } from './layouts.ts';
 import { bestVideoEncoder } from '../overlay/encoders.ts';
 import type { VideoCodec, VideoSettings } from '../overlay/video-settings.ts';
+import type { ClipFacts } from '../overlay/advice.ts';
 import { cancelOverlays, exportVideo, planVideo, renderBatch, type OverlayBatch, type VideoBatch, type VideoItem } from './overlay-queue.ts';
 import { PROJECT_EXTENSION, addRecent, missingFiles, parseProject } from './project.ts';
 import { ensureProxy } from './proxy.ts';
@@ -231,6 +232,25 @@ function registerIpc(): void {
     return encoder ? [{ codec, label: `${{ h264: 'H.264', hevc: 'H.265 (HEVC)', av1: 'AV1' }[codec]} on ${encoder.name}` }] : [];
   }));
   ipcMain.handle('video-plan', (_event, item: VideoItem, settings: VideoSettings) => planVideo(item, settings));
+  // What each clip is, for the export's advice. Each clip is only read once.
+  const facts = new Map<string, Omit<ClipFacts, 'seconds'>>();
+  ipcMain.handle('clip-facts', (_event, clip: string) => {
+    if (!facts.has(clip)) {
+      const out = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height,r_frame_rate,bit_rate:stream_side_data=rotation:format=bit_rate', '-of', 'json', clip]).toString();
+      const info = JSON.parse(out);
+      const stream = info.streams[0];
+      const [top, bottom] = String(stream.r_frame_rate).split('/').map(Number);
+      const sideways = Number(stream.side_data_list?.find((d: { rotation?: number }) => d.rotation != null)?.rotation ?? 0) % 180 !== 0;
+      facts.set(clip, {
+        width: sideways ? stream.height : stream.width,
+        height: sideways ? stream.width : stream.height,
+        fps: top / (bottom || 1),
+        codec: stream.codec_name,
+        kbps: (Number(stream.bit_rate) || Number(info.format.bit_rate) || 0) / 1000,
+      });
+    }
+    return facts.get(clip);
+  });
   ipcMain.handle('pick-video-save', async (_event, name: string) => {
     const { canceled, filePath } = await dialog.showSaveDialog(window, { defaultPath: name, filters: [{ name: 'MP4 video', extensions: ['mp4'] }] });
     return canceled || !filePath ? null : filePath;
