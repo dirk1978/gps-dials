@@ -1,5 +1,5 @@
 import {
-  DEFAULT_TRANSITION_S, EMPTY_TIMELINE, TRANSITIONS, addMusic, addPieces, addTitle, blendAt, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
+  DEFAULT_TRANSITION_S, EMPTY_TIMELINE, TRANSITIONS, addMusic, addPieces, addTitle, addVoice, duckGain, blendAt, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
   pieceLength, pieceStarts, removeItem, setTransition, splitAt, transitionLength, trimMusic, trimPiece, trimTitle,
   type MusicItem, type Piece, type Timeline, type TransitionKind,
 } from '../../edit/timeline.ts';
@@ -38,6 +38,8 @@ export interface EditHost {
   edited(): void;
   status(text: string): void;
   clock(seconds: number, tenths?: boolean): string;
+  /** Saves a recorded voiceover, kept near the clip given, and returns where it went. */
+  saveRecording(audio: ArrayBuffer, near: string | null): Promise<string>;
   titleStyles(): Promise<TitleStyle[]>;
   saveTitleStyle(style: TitleStyle): Promise<TitleStyle[]>;
   deleteTitleStyle(name: string): Promise<TitleStyle[]>;
@@ -98,6 +100,8 @@ export function createEditView(host: EditHost) {
   const videoHint = $('edit-video-hint');
   const musicHint = $('edit-music-hint');
   const titleHint = $('edit-title-hint');
+  const voiceHint = $('edit-voice-hint');
+  let recorder: MediaRecorder | null = null;
   /** Your own title templates, saved for every project. */
   let myStyles: TitleStyle[] = [];
   /** The look the next title starts with: the last one chosen. */
@@ -127,7 +131,7 @@ export function createEditView(host: EditHost) {
     // The pieces may have moved under the player, so it starts again from where it is.
     if (playing) pause();
     time = clamp(time, 0, duration(timeline));
-    const known = (id: string) => timeline.pieces.some(p => p.id === id) || timeline.music.some(m => m.id === id) || timeline.titles.some(m => m.id === id);
+    const known = (id: string) => timeline.pieces.some(p => p.id === id) || timeline.music.some(m => m.id === id) || timeline.voice.some(m => m.id === id) || timeline.titles.some(m => m.id === id);
     if (selected && !known(selected.replace(/^cut:/, ''))) selected = null;
     host.edited();
     prepareAll();
@@ -441,6 +445,7 @@ export function createEditView(host: EditHost) {
   function pause(): void {
     playing = false;
     clearBlend();
+    if (recorder && recorder.state === 'recording') recorder.stop();
     players.forEach(p => p.pause());
     for (const sound of sounds.values()) sound.pause();
     $('edit-play').textContent = 'Play';
@@ -513,20 +518,22 @@ export function createEditView(host: EditHost) {
 
   /** Plays each piece of music where it belongs, at the loudness its fades call for. */
   function syncSounds(): void {
+    const tracks = [...timeline.music, ...timeline.voice];
+    const dip = duckGain(timeline, time);
     for (const [id, sound] of sounds) {
-      if (!timeline.music.some(m => m.id === id)) {
+      if (!tracks.some(m => m.id === id)) {
         sound.pause();
         sounds.delete(id);
       }
     }
     for (const p of players) p.volume = timeline.clipVolume;
-    for (const m of timeline.music) {
+    for (const m of tracks) {
       const sound = sounds.get(m.id);
       if (!sound) {
         void soundFor(m);
         continue;
       }
-      const gain = musicGain(m, time);
+      const gain = musicGain(m, time) * (timeline.music.includes(m) ? dip : 1);
       const into = time - m.start;
       const inside = into >= 0 && into < musicLength(m);
       sound.volume = clamp(gain, 0, 1);
@@ -538,6 +545,82 @@ export function createEditView(host: EditHost) {
         sound.pause();
       }
     }
+  }
+
+  // ---- Voiceovers ----
+
+  /** Lists the microphones. Their names only show once the app has been allowed to use one. */
+  async function listMicrophones(): Promise<void> {
+    const select = $<HTMLSelectElement>('edit-mic');
+    const chosen = select.value;
+    const devices = (await navigator.mediaDevices?.enumerateDevices().catch(() => []) ?? []).filter(d => d.kind === 'audioinput');
+    select.replaceChildren(...devices.map((d, i) => {
+      const option = document.createElement('option');
+      option.value = d.deviceId;
+      option.textContent = d.label || (d.deviceId === 'default' ? 'Default microphone' : `Microphone ${i + 1}`);
+      return option;
+    }));
+    if (devices.some(d => d.deviceId === chosen)) select.value = chosen;
+    $('edit-mic-row').hidden = devices.length === 0;
+  }
+
+  /** Plays the timeline from the playhead while recording, so you speak over the pictures. Pressing again stops. */
+  async function toggleRecording(): Promise<void> {
+    if (recorder) {
+      recorder.stop();
+      return;
+    }
+    if (timeline.pieces.length === 0) {
+      host.status('Add clips to the timeline first, then talk over them.');
+      return;
+    }
+    let stream: MediaStream;
+    try {
+      const deviceId = $<HTMLSelectElement>('edit-mic').value;
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, autoGainControl: false, noiseSuppression: true } });
+    } catch (error) {
+      host.status(`Couldn't use the microphone: ${(error as Error).message ?? error}. Check it's plugged in, and allowed under Windows' microphone privacy settings.`);
+      return;
+    }
+    void listMicrophones();
+    const chunks: Blob[] = [];
+    const take = new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus' });
+    if (time >= duration(timeline) - 0.05) time = 0;
+    const start = time;
+    take.addEventListener('dataavailable', event => { if (event.data.size) chunks.push(event.data); });
+    take.addEventListener('stop', () => {
+      recorder = null;
+      stream.getTracks().forEach(track => track.stop());
+      renderRecording();
+      pause();
+      void (async () => {
+        try {
+          host.status('Saving your voiceover');
+          const near = timeline.pieces[0]?.path ?? null;
+          const path = await host.saveRecording(await new Blob(chunks, { type: 'audio/webm' }).arrayBuffer(), near);
+          const file = await host.loadAudio(path);
+          audioUrls.set(path, file.url);
+          const next = addVoice(timeline, file, start);
+          selected = next.voice.at(-1)!.id;
+          commit(next);
+          host.status(`Added your voiceover, saved as ${file.name}. Drag it to move it, or its ends to trim it.`);
+        } catch (error) {
+          host.status(`Couldn't save the voiceover: ${(error as Error).message ?? error}`);
+        }
+      })();
+    });
+    recorder = take;
+    take.start(250);
+    renderRecording();
+    host.status('Recording. Speak over the pictures, then press Stop.');
+    await play();
+  }
+
+  function renderRecording(): void {
+    const button = $('edit-record');
+    button.textContent = recorder ? '■ Stop' : '● Record voice';
+    button.classList.toggle('recording', recorder != null);
+    $('edit-stage').classList.toggle('recording', recorder != null);
   }
 
   async function addMusicFile(path: string, at: number): Promise<void> {
@@ -721,7 +804,7 @@ export function createEditView(host: EditHost) {
   function render(): void {
     if (!visible) return;
     const length = duration(timeline);
-    const musicEnd = Math.max(0, ...timeline.music.map(m => m.start + musicLength(m)), ...timeline.titles.map(t => t.start + t.length));
+    const musicEnd = Math.max(0, ...[...timeline.music, ...timeline.voice].map(m => m.start + musicLength(m)), ...timeline.titles.map(t => t.start + t.length));
     const width = Math.max($('edit-timeline').clientWidth, x(Math.max(length, musicEnd)) + 200);
     $('edit-lanes').style.width = `${width}px`;
     renderRuler(width);
@@ -732,6 +815,13 @@ export function createEditView(host: EditHost) {
     end.style.left = `${x(length)}px`;
     end.title = 'The video ends here. Music after this point is cut off.';
     $('edit-music-lane').replaceChildren(musicHint, ...timeline.music.map(musicBlock), end);
+    $('edit-voice-lane').replaceChildren(voiceHint, ...timeline.voice.map(v => {
+      const block = musicBlock(v);
+      block.classList.add('voice');
+      block.querySelector('.edit-label')!.textContent = `🎙 ${v.name}`;
+      return block;
+    }));
+    voiceHint.hidden = timeline.voice.length > 0;
     $('edit-title-lane').replaceChildren(titleHint, ...timeline.titles.map(titleBlock));
     titleHint.hidden = timeline.titles.length > 0;
     const marker = $('edit-drop');
@@ -749,7 +839,7 @@ export function createEditView(host: EditHost) {
     $<HTMLButtonElement>('edit-split').disabled = timeline.pieces.length === 0;
     $<HTMLButtonElement>('edit-delete').disabled = !selected;
     $('edit-summary').textContent = timeline.pieces.length
-      ? `${timeline.pieces.length} piece${timeline.pieces.length === 1 ? '' : 's'}, ${host.clock(length)}${timeline.music.length ? `, ${timeline.music.length} music` : ''}${timeline.titles.length ? `, ${timeline.titles.length} title${timeline.titles.length === 1 ? '' : 's'}` : ''}`
+      ? `${timeline.pieces.length} piece${timeline.pieces.length === 1 ? '' : 's'}, ${host.clock(length)}${timeline.music.length ? `, ${timeline.music.length} music` : ''}${timeline.voice.length ? `, ${timeline.voice.length} voiceover${timeline.voice.length === 1 ? '' : 's'}` : ''}${timeline.titles.length ? `, ${timeline.titles.length} title${timeline.titles.length === 1 ? '' : 's'}` : ''}`
       : '';
   }
 
@@ -796,7 +886,11 @@ export function createEditView(host: EditHost) {
 
   function renderInspector(): void {
     const piece = timeline.pieces.find(p => p.id === selected);
-    const music = timeline.music.find(m => m.id === selected);
+    const voice = timeline.voice.find(m => m.id === selected);
+    const music = timeline.music.find(m => m.id === selected) ?? voice;
+    $('edit-music-heading').textContent = voice ? 'Voiceover' : 'Music';
+    $<HTMLInputElement>('edit-duck').value = String(Math.round(timeline.duck * 100));
+    $('edit-duck-value').textContent = `${Math.round(timeline.duck * 100)}%`;
     $<HTMLInputElement>('edit-clip-volume').value = String(Math.round(timeline.clipVolume * 100));
     $('edit-clip-volume-value').textContent = `${Math.round(timeline.clipVolume * 100)}%`;
     const title = timeline.titles.find(t => t.id === selected);
@@ -919,7 +1013,7 @@ export function createEditView(host: EditHost) {
     const id = hit.block.dataset.id!;
     selected = id;
     const piece = timeline.pieces.find(p => p.id === id);
-    const music = timeline.music.find(m => m.id === id);
+    const music = timeline.music.find(m => m.id === id) ?? timeline.voice.find(m => m.id === id);
     const title = timeline.titles.find(m => m.id === id);
     if (title) {
       lastStyle = title.style;
@@ -1120,6 +1214,8 @@ export function createEditView(host: EditHost) {
   });
   $('edit-piece-remove').addEventListener('click', removeSelected);
   $('edit-add-title').addEventListener('click', addTitleHere);
+  $('edit-record').addEventListener('click', () => { void toggleRecording(); });
+  navigator.mediaDevices?.addEventListener('devicechange', () => { void listMicrophones(); });
 
   const cutPiece = () => (selected?.startsWith('cut:') ? timeline.pieces.find(p => p.id === selected!.slice(4)) ?? null : null);
   $<HTMLSelectElement>('edit-cut-kind').append(...[{ kind: '', label: 'Straight cut' }, ...TRANSITIONS].map(t => {
@@ -1271,6 +1367,7 @@ export function createEditView(host: EditHost) {
     });
   };
   live('edit-clip-volume', value => ({ ...timeline, clipVolume: clamp(value / 100, 0, 1) }));
+  live('edit-duck', value => ({ ...timeline, duck: clamp(value / 100, 0, 1) }));
   live('edit-music-volume', value => changeMusic(timeline, selected!, { volume: value / 100 }));
   live('edit-music-start', value => changeMusic(timeline, selected!, { start: value }));
   live('edit-music-fade-in', value => changeMusic(timeline, selected!, { fadeIn: value }));
@@ -1313,6 +1410,7 @@ export function createEditView(host: EditHost) {
         else void play();
       } else if (key === 's') split();
       else if (key === 't') addTitleHere();
+      else if (key === 'r') void toggleRecording();
       else if (key === 'delete' || key === 'backspace') removeSelected();
       else if (key === ',' || key === 'arrowleft') frameStep(event.shiftKey ? -10 : -1);
       else if (key === '.' || key === 'arrowright') frameStep(event.shiftKey ? 10 : 1);
@@ -1325,6 +1423,7 @@ export function createEditView(host: EditHost) {
     },
     show(): void {
       visible = true;
+      void listMicrophones();
       if (!myStyles.length) void loadStyles();
       renderBin();
       prepareAll();

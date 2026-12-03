@@ -132,6 +132,8 @@ export interface VideoBatch {
   mapToken?: string;
   /** From the Edit tab: music laid under the joined video, and how loud the clips' own sound is. */
   music?: MusicItem[];
+  voice?: MusicItem[];
+  duck?: number;
   clipVolume?: number;
 }
 
@@ -171,7 +173,7 @@ export async function exportVideo(workerPath: string, asked: VideoBatch, report:
   cancelled = false;
   missingTiles = 0;
   const plan = planVideo(batch.items[0], batch.settings);
-  const mixing = batch.settings.join && batch.music != null && (batch.music.length > 0 || (batch.clipVolume ?? 1) < 1);
+  const mixing = batch.settings.join && batch.music != null && (batch.music.length > 0 || (batch.voice?.length ?? 0) > 0 || (batch.clipVolume ?? 1) < 1);
   const joined = batch.settings.join && (batch.items.length > 1 || mixing);
   const partsDir = `${batch.outPath}.parts`;
   const pathFor = (item: VideoItem, i: number) => {
@@ -221,6 +223,8 @@ export async function exportVideo(workerPath: string, asked: VideoBatch, report:
             hasAudio: batch.settings.audio,
             clipVolume: batch.clipVolume ?? 1,
             music: batch.music!,
+            voice: batch.voice ?? [],
+            duck: batch.duck ?? 0,
             duration: batch.items.reduce((sum, i) => sum + i.to - i.from, 0),
             output: partial,
           }));

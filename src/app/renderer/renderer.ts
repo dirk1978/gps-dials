@@ -71,6 +71,7 @@ declare global {
     gpsDials: CompareApi & {
       pickFile(kind: 'clip' | 'track' | 'audio'): Promise<string | null>;
       loadAudio(path: string): Promise<{ path: string; name: string; duration: number; url: string }>;
+      saveRecording(audio: ArrayBuffer, near: string | null): Promise<string>;
       titleStyles(): Promise<TitleStyle[]>;
       saveTitleStyle(style: TitleStyle): Promise<TitleStyle[]>;
       deleteTitleStyle(name: string): Promise<TitleStyle[]>;
@@ -556,7 +557,7 @@ const exportView = createExportView({
   timeline: () => {
     const pieces = editView.timeline().pieces;
     const edit = editView.timeline();
-    return pieces.length ? { pieces: pieces.length, seconds: duration(edit), music: edit.music.length, titles: edit.titles.length } : null;
+    return pieces.length ? { pieces: pieces.length, seconds: duration(edit), music: edit.music.length, voice: edit.voice.length, titles: edit.titles.length } : null;
   },
   canHaveDials: () => sessionResults.size > 0 || clipStart != null,
   plan: (item, settings) => api.videoPlan(item, settings),
@@ -592,6 +593,7 @@ const editView = createEditView({
   edited: markDirty,
   status: setStatus,
   clock: (seconds, tenths) => clockText(seconds, tenths),
+  saveRecording: (audio, near) => api.saveRecording(audio, near),
   titleStyles: () => api.titleStyles(),
   saveTitleStyle: style => api.saveTitleStyle(style),
   deleteTitleStyle: name => api.deleteTitleStyle(name),
@@ -789,7 +791,7 @@ async function runVideoExport(items: VideoItem[], settings: VideoSettings, chose
   videoProgress();
   try {
     const edit = editView.timeline();
-    const music = edit.pieces.length ? { music: edit.music, clipVolume: edit.clipVolume } : {};
+    const music = edit.pieces.length ? { music: edit.music, voice: edit.voice, duck: edit.duck, clipVolume: edit.clipVolume } : {};
     const result = await api.exportVideo({ items, trackPath: track?.path ?? null, template, settings, outPath, ...music });
     const minutes = ((performance.now() - started) / 60000).toFixed(1);
     const reason = [...exportProgress.values()].find(p => p.state === 'failed')?.error;

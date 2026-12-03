@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { audibleMusic, mixArgs } from './mix.ts';
+import { audibleMusic, duckExpression, mixArgs } from './mix.ts';
 import {
   EMPTY_TIMELINE, MIN_PIECE_S, addMusic, addPieces, changeMusic, duration, locate, movePiece, musicGain, normaliseTimeline,
-  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, blendAt, sections, setTransition, transitionLength,
+  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, blendAt, sections, setTransition, transitionLength, addVoice, duckGain, DUCK_RAMP_S,
 } from './timeline.ts';
 
 const three = (): Timeline => addPieces(EMPTY_TIMELINE, [
@@ -188,4 +188,40 @@ test('splitting a piece keeps its transition on the first half, and saved transi
   const loaded = normaliseTimeline(JSON.parse(JSON.stringify(t)));
   assert.equal(loaded.pieces[1].transition?.kind, 'fade');
   assert.equal(normaliseTimeline({ pieces: [{ path: 'a', from: 0, to: 1, transition: { kind: 'spin', duration: 1 } }] }).pieces[0].transition, undefined);
+});
+
+test('voiceovers sit on their own track, edit like music, and dip the music around them', () => {
+  let t = addVoice(three(), { path: 'v.m4a', name: 'Take 1', duration: 4 }, 3);
+  const [take] = t.voice;
+  assert.deepEqual([take.start, take.volume, take.fadeIn], [3, 1, 0]);
+  assert.equal(t.music.length, 0);
+  t = changeMusic(t, take.id, { start: 5 });
+  assert.equal(t.voice[0].start, 5);
+  t = trimMusic(t, take.id, 'to', 7);
+  assert.equal(t.voice[0].to, 2);
+  assert.equal(duckGain(t, 1), 1, 'well before the voice');
+  assert.ok(Math.abs(duckGain(t, 5) - 0.3) < 1e-9, 'under the voice');
+  assert.ok(Math.abs(duckGain(t, 5 - DUCK_RAMP_S / 2) - 0.65) < 1e-9, 'easing down');
+  assert.equal(duckGain({ ...t, duck: 0 }, 5), 1);
+  t = removeItem(t, take.id);
+  assert.equal(t.voice.length, 0);
+});
+
+test('the export dips the music under each voiceover and mixes the voice in', () => {
+  let t = addMusic(three(), { path: 'song.mp3', name: 'Song', duration: 120 }, 0);
+  t = addVoice(t, { path: 'v.m4a', name: 'Take', duration: 4 }, 3);
+  const args = mixArgs({ input: 'in.mp4', hasAudio: true, clipVolume: 1, music: t.music, voice: t.voice, duck: 0.7, duration: 15, output: 'out.mp4' });
+  const filter = args[args.indexOf('-filter_complex') + 1];
+  assert.equal(args.filter(a => a === '-i').length, 3);
+  assert.match(filter, /\[1:a\].*volume='1-0\.7\*min\(clip\(\(t-2\.6\)\/0\.4,0,1\),clip\(\(7\.4-t\)\/0\.4,0,1\)\)':eval=frame\[m0\]/);
+  assert.match(filter, /\[2:a\].*adelay=3000:all=1\[m1\]/);
+  assert.doesNotMatch(filter.split(';')[2], /eval=frame/, 'the voice itself never dips');
+  assert.match(filter, /amix=inputs=3/);
+  assert.equal(duckExpression([], 0.7), null);
+});
+
+test('saved projects without voiceovers still open, and keep their dip', () => {
+  const loaded = normaliseTimeline({ pieces: [], music: [] });
+  assert.deepEqual([loaded.voice, loaded.duck], [[], 0.7]);
+  assert.equal(normaliseTimeline({ voice: [{ path: 'v.m4a', duration: 3 }], duck: 0.4 }).voice[0].volume, 1);
 });

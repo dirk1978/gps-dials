@@ -29,7 +29,7 @@ export interface ExportHost {
   items(cuts: (clip: ExportClip) => { from: number; to: number } | null): VideoItem[];
   canHaveDials(): boolean;
   /** The Edit tab's timeline, when it has pieces. The export follows it, joined into one video with its music. */
-  timeline(): { pieces: number; seconds: number; music: number; titles: number } | null;
+  timeline(): { pieces: number; seconds: number; music: number; voice: number; titles: number } | null;
   plan(item: VideoItem, settings: VideoSettings): Promise<VideoPlan>;
   codecs(): Promise<{ codec: VideoCodec; label: string }[]>;
   run(items: VideoItem[], settings: VideoSettings, outPath?: string): Promise<void>;
@@ -45,9 +45,10 @@ const MIN_KEPT_S = 0.2;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 /** What the Edit timeline adds on top of the pictures, in words. */
-function extras(edit: { music: number; titles: number }): string {
+function extras(edit: { music: number; voice: number; titles: number }): string {
   const parts = [
     edit.titles ? `${edit.titles} title${edit.titles === 1 ? '' : 's'}` : '',
+    edit.voice ? `${edit.voice} voiceover${edit.voice === 1 ? '' : 's'}` : '',
     edit.music ? `${edit.music === 1 ? 'its music' : `${edit.music} pieces of music`}` : '',
   ].filter(Boolean);
   return parts.length ? `, with ${parts.join(' and ')}` : '';

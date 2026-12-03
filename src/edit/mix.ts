@@ -1,4 +1,4 @@
-import { musicLength, type MusicItem } from './timeline.ts';
+import { DUCK_RAMP_S, musicLength, type MusicItem } from './timeline.ts';
 
 const AUDIO_OUT = ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2'];
 const round = (value: number) => Number(value.toFixed(3));
@@ -10,6 +10,9 @@ export interface MixJob {
   hasAudio: boolean;
   clipVolume: number;
   music: MusicItem[];
+  /** Voiceovers, mixed like music. The music dips under them by `duck`. */
+  voice?: MusicItem[];
+  duck?: number;
   /** The finished video's length. Music past it is cut off. */
   duration: number;
   output: string;
@@ -21,19 +24,37 @@ export function audibleMusic(music: MusicItem[], videoDuration: number): MusicIt
 }
 
 /**
- * The ffmpeg arguments that lay the music under the joined video. The picture is copied as it is,
- * so this takes seconds, not another encode.
+ * The music's volume through the video as an ffmpeg expression in `t`: full, dipping by `duck`
+ * under each voiceover, with a short ramp either side so it eases rather than jumps.
+ */
+export function duckExpression(voice: MusicItem[], duck: number): string | null {
+  if (duck <= 0 || voice.length === 0) return null;
+  const r = DUCK_RAMP_S;
+  const under = voice.map(v => {
+    const end = v.start + musicLength(v);
+    return `min(clip((t-${round(v.start - r)})/${r},0,1),clip((${round(end + r)}-t)/${r},0,1))`;
+  }).reduce((all, one) => `max(${all},${one})`);
+  return `1-${round(duck)}*${under}`;
+}
+
+/**
+ * The ffmpeg arguments that lay the music and voiceovers under the joined video. The picture is
+ * copied as it is, so this takes seconds, not another encode.
  */
 export function mixArgs(job: MixJob): string[] {
   const music = audibleMusic(job.music, job.duration);
-  const inputs = ['-i', job.input, ...music.flatMap(m => ['-i', m.path])];
+  const voice = audibleMusic(job.voice ?? [], job.duration);
+  const tracks = [...music, ...voice];
+  const inputs = ['-i', job.input, ...tracks.flatMap(m => ['-i', m.path])];
   const chains: string[] = [];
   const labels: string[] = [];
   if (job.hasAudio && job.clipVolume > 0) {
     chains.push(`[0:a]volume=${round(job.clipVolume)},aresample=48000[clips]`);
     labels.push('[clips]');
   }
-  music.forEach((m, i) => {
+  const ducking = duckExpression(voice, job.duck ?? 0);
+  tracks.forEach((m, i) => {
+    const isVoice = i >= music.length;
     const length = musicLength(m);
     const steps = [
       `atrim=start=${round(m.from)}:end=${round(m.to)}`,
@@ -44,6 +65,8 @@ export function mixArgs(job: MixJob): string[] {
     if (m.fadeIn > 0) steps.push(`afade=t=in:st=0:d=${round(m.fadeIn)}`);
     if (m.fadeOut > 0) steps.push(`afade=t=out:st=${round(length - m.fadeOut)}:d=${round(m.fadeOut)}`);
     if (m.start > 0) steps.push(`adelay=${Math.round(m.start * 1000)}:all=1`);
+    // Worked out on the video's own clock, after the delay has put the song in place.
+    if (ducking && !isVoice) steps.push(`volume='${ducking}':eval=frame`);
     chains.push(`[${i + 1}:a]${steps.join(',')}[m${i}]`);
     labels.push(`[m${i}]`);
   });

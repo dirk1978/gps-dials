@@ -1,7 +1,8 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, delimiter, extname, join } from 'node:path';
+import { basename, delimiter, dirname, extname, join } from 'node:path';
 import { Readable } from 'node:stream';
+import { promisify } from 'node:util';
 import { BrowserWindow, app, dialog, ipcMain, protocol, safeStorage, session, shell, utilityProcess } from 'electron';
 import { COMBINED_EXTENSION, writeCombined } from '../activity/combined.ts';
 import { toColumns } from '../activity/columns.ts';
@@ -248,6 +249,31 @@ function registerIpc(): void {
     // Maps shown on the Sync tab are held by the browser side, not in the folder.
     if (what.maps) await session.defaultSession.clearCache();
     return { freed: previews.freed + maps.freed, left: previews.left + maps.left, notes: removeSyncNotes(what.clips) };
+  });
+
+  // A voiceover is kept in a voiceovers folder beside the clips it was recorded over, as AAC so any editor can open it.
+  ipcMain.handle('save-recording', async (_event, audio: ArrayBuffer, near: string | null) => {
+    const now = new Date();
+    const two = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}.${two(now.getMinutes())}.${two(now.getSeconds())}`;
+    const dirs = [near ? join(dirname(near), 'voiceovers') : null, join(app.getPath('userData'), 'voiceovers')].filter((d): d is string => d != null);
+    for (const dir of dirs) {
+      try {
+        mkdirSync(dir, { recursive: true });
+        const raw = join(dir, `Voiceover ${stamp}.webm`);
+        const out = join(dir, `Voiceover ${stamp}.m4a`);
+        writeFileSync(raw, Buffer.from(audio));
+        try {
+          await promisify(execFile)('ffmpeg', ['-v', 'error', '-y', '-i', raw, '-c:a', 'aac', '-b:a', '192k', out]);
+        } finally {
+          rmSync(raw, { force: true });
+        }
+        return out;
+      } catch (error) {
+        if (dir === dirs.at(-1)) throw error;
+      }
+    }
+    throw new Error('Nowhere to save the voiceover.');
   });
 
   const titleStylesFile = () => join(app.getPath('userData'), 'title-styles.json');

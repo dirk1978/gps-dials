@@ -57,16 +57,22 @@ export interface MusicItem {
 export interface Timeline {
   pieces: Piece[];
   music: MusicItem[];
+  /** Voiceovers, recorded or added, on their own track. They edit like music. */
+  voice: MusicItem[];
+  /** How far the music dips while a voiceover plays, from 0 (not at all) to 1 (silent). */
+  duck: number;
   /** Text over the picture, on its own track above it. */
   titles: TitleItem[];
   /** The clips' own sound, 0 to 1. */
   clipVolume: number;
 }
 
-export const EMPTY_TIMELINE: Timeline = { pieces: [], music: [], titles: [], clipVolume: 1 };
+export const EMPTY_TIMELINE: Timeline = { pieces: [], music: [], voice: [], duck: 0.7, titles: [], clipVolume: 1 };
 export const MIN_PIECE_S = 0.2;
 export const DEFAULT_FADE_S = 2;
 export const DEFAULT_TRANSITION_S = 1;
+/** Seconds the music takes to dip before a voiceover and come back after it. */
+export const DUCK_RAMP_S = 0.4;
 /** A transition can take up to this share of either piece, so the ones at each end of a piece never meet. */
 const TRANSITION_SHARE = 0.5;
 
@@ -194,7 +200,7 @@ export function splitAt(t: Timeline, time: number): Timeline {
 }
 
 export function removeItem(t: Timeline, id: string): Timeline {
-  return { ...t, pieces: t.pieces.filter(p => p.id !== id), music: t.music.filter(m => m.id !== id), titles: t.titles.filter(m => m.id !== id) };
+  return { ...t, pieces: t.pieces.filter(p => p.id !== id), music: t.music.filter(m => m.id !== id), voice: t.voice.filter(m => m.id !== id), titles: t.titles.filter(m => m.id !== id) };
 }
 
 /** Moves a piece so it ends up at `to` in the list as it is after the piece is taken out. */
@@ -228,8 +234,36 @@ export function addMusic(t: Timeline, file: { path: string; name: string; durati
   return { ...t, music: [...t.music, item] };
 }
 
+/** Music and voiceovers edit the same way, so these find the item on whichever track it's on. */
+function onAudio(t: Timeline, id: string, change: (m: MusicItem) => MusicItem): Timeline {
+  const apply = (items: MusicItem[]) => items.map(m => (m.id === id ? change(m) : m));
+  return { ...t, music: apply(t.music), voice: apply(t.voice) };
+}
+
 export function changeMusic(t: Timeline, id: string, change: Partial<Omit<MusicItem, 'id' | 'path' | 'duration'>>): Timeline {
-  return { ...t, music: t.music.map(m => (m.id === id ? tidyMusic({ ...m, ...change }) : m)) };
+  return onAudio(t, id, m => tidyMusic({ ...m, ...change }));
+}
+
+/** A voiceover at full volume, with no fades, so the first word isn't lost. */
+export function addVoice(t: Timeline, file: { path: string; name: string; duration: number }, start: number): Timeline {
+  const item: MusicItem = {
+    id: newId('v'), path: file.path, name: file.name, duration: file.duration, start: Math.max(0, start),
+    from: 0, to: file.duration, volume: 1, fadeIn: 0, fadeOut: 0,
+  };
+  return { ...t, voice: [...t.voice, item] };
+}
+
+/** How much of the music's volume is left at a time, as it dips under any voiceover playing then. */
+export function duckGain(t: Timeline, time: number): number {
+  if (t.duck <= 0) return 1;
+  let under = 0;
+  for (const v of t.voice) {
+    const end = v.start + musicLength(v);
+    const rampIn = clamp((time - (v.start - DUCK_RAMP_S)) / DUCK_RAMP_S, 0, 1);
+    const rampOut = clamp((end + DUCK_RAMP_S - time) / DUCK_RAMP_S, 0, 1);
+    under = Math.max(under, Math.min(rampIn, rampOut));
+  }
+  return 1 - t.duck * under;
 }
 
 /**
@@ -237,15 +271,11 @@ export function changeMusic(t: Timeline, id: string, change: Partial<Omit<MusicI
  * the way dragging the front of a block works in any editor.
  */
 export function trimMusic(t: Timeline, id: string, edge: 'from' | 'to', timelineTime: number): Timeline {
-  return {
-    ...t,
-    music: t.music.map(m => {
-      if (m.id !== id) return m;
-      if (edge === 'to') return tidyMusic({ ...m, to: m.from + timelineTime - m.start });
-      const from = clamp(m.from + timelineTime - m.start, Math.max(0, m.from - m.start), m.to - MIN_PIECE_S);
-      return tidyMusic({ ...m, from, start: m.start + from - m.from });
-    }),
-  };
+  return onAudio(t, id, m => {
+    if (edge === 'to') return tidyMusic({ ...m, to: m.from + timelineTime - m.start });
+    const from = clamp(m.from + timelineTime - m.start, Math.max(0, m.from - m.start), m.to - MIN_PIECE_S);
+    return tidyMusic({ ...m, from, start: m.start + from - m.from });
+  });
 }
 
 function tidyMusic(m: MusicItem): MusicItem {
@@ -306,17 +336,19 @@ export function normaliseTimeline(raw: unknown): Timeline {
       const known = TRANSITIONS.some(x => x.kind === p.transition?.kind);
       return known && finite(p.transition?.duration) ? { ...piece, transition: { kind: p.transition!.kind, duration: Math.max(0, p.transition!.duration) } } : piece;
     });
-  const music = (Array.isArray(t.music) ? t.music : [])
+  const audio = (items: unknown, prefix: string, volume: number) => (Array.isArray(items) ? items as Partial<MusicItem>[] : [])
     .filter(m => m && typeof m.path === 'string' && finite(m.duration) && m.duration > 0)
     .map(m => tidyMusic({
-      id: String(m.id || newId('m')), path: m.path, name: String(m.name ?? m.path.split(/[\\/]/).pop()), duration: m.duration,
-      start: finite(m.start) ? m.start : 0, from: finite(m.from) ? m.from : 0, to: finite(m.to) ? m.to : m.duration,
-      volume: finite(m.volume) ? m.volume : 0.8, fadeIn: finite(m.fadeIn) ? m.fadeIn : 0, fadeOut: finite(m.fadeOut) ? m.fadeOut : 0,
+      id: String(m.id || newId(prefix)), path: m.path!, name: String(m.name ?? m.path!.split(/[\\/]/).pop()), duration: m.duration!,
+      start: finite(m.start) ? m.start : 0, from: finite(m.from) ? m.from : 0, to: finite(m.to) ? m.to : m.duration!,
+      volume: finite(m.volume) ? m.volume : volume, fadeIn: finite(m.fadeIn) ? m.fadeIn : 0, fadeOut: finite(m.fadeOut) ? m.fadeOut : 0,
     }));
+  const music = audio(t.music, 'm', 0.8);
+  const voice = audio(t.voice, 'v', 1);
   const titles = (Array.isArray(t.titles) ? t.titles : [])
     .filter(m => m && finite(m.start) && finite(m.length))
     .map(m => tidyTitle({
       id: String(m.id || newId('t')), start: m.start, length: m.length, text: String(m.text ?? ''), subtitle: String(m.subtitle ?? ''), style: normaliseStyle(m.style),
     }));
-  return { pieces, music, titles, clipVolume: finite(t.clipVolume) ? clamp(t.clipVolume, 0, 1) : 1 };
+  return { pieces, music, voice, duck: finite(t.duck) ? clamp(t.duck, 0, 1) : EMPTY_TIMELINE.duck, titles, clipVolume: finite(t.clipVolume) ? clamp(t.clipVolume, 0, 1) : 1 };
 }

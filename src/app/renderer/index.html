@@ -154,6 +154,7 @@
           <button id="edit-forward" title="Forward one frame (. or Right; Shift for 10)">Frame &#9654;</button>
           <span id="edit-time" class="time">0:00.0 / 0:00.0</span>
           <span class="grow"></span>
+          <button id="edit-record" class="edit-record" title="Play from the playhead and record your voice over it (R). Headphones stop the clips' sound being recorded too.">● Record voice</button>
           <button id="edit-split" title="Cut the clip in two at the playhead (S)">Split</button>
           <button id="edit-delete" title="Remove the selected piece or music (Delete). The gap closes up.">Delete</button>
           <button id="edit-undo" title="Undo (Ctrl+Z)">Undo</button>
@@ -166,6 +167,10 @@
         <label class="edit-slider">Clips' own sound <span id="edit-clip-volume-value"></span>
           <input id="edit-clip-volume" type="range" min="0" max="100" step="1">
         </label>
+        <label class="edit-slider" title="While a voiceover plays, the music drops by this much, easing down and back up">Lower music under voiceovers <span id="edit-duck-value"></span>
+          <input id="edit-duck" type="range" min="0" max="100" step="1">
+        </label>
+        <label id="edit-mic-row" hidden>Microphone <select id="edit-mic"></select></label>
         <div id="edit-piece-panel" hidden>
           <h2>Clip</h2>
           <p id="edit-piece-name" class="edit-name"></p>
@@ -174,7 +179,7 @@
           <button id="edit-piece-remove">Remove from timeline</button>
         </div>
         <div id="edit-music-panel" hidden>
-          <h2>Music</h2>
+          <h2 id="edit-music-heading">Music</h2>
           <p id="edit-music-name" class="edit-name"></p>
           <p id="edit-music-range" class="hint"></p>
           <label class="edit-slider">Volume <span id="edit-music-volume-value"></span>
@@ -257,6 +262,7 @@
             <li><b>Space</b> play or pause</li>
             <li><b>S</b> split at the playhead</li>
             <li><b>T</b> add a title at the playhead</li>
+            <li><b>R</b> record a voiceover from the playhead</li>
             <li>Click the <b>+</b> between two clips to add a transition</li>
             <li><b>Delete</b> remove what's selected</li>
             <li><b>, .</b> or arrows: one frame (Shift for 10)</li>
@@ -281,6 +287,7 @@
             <div id="edit-title-lane" class="edit-lane titles"><span id="edit-title-hint" class="lane-hint">Titles: press Add title or T</span></div>
             <div id="edit-video-lane" class="edit-lane video"><span id="edit-video-hint" class="lane-hint">Drag clips here</span></div>
             <div id="edit-music-lane" class="edit-lane music"><span id="edit-music-hint" class="lane-hint">Drop music here</span></div>
+            <div id="edit-voice-lane" class="edit-lane voice"><span id="edit-voice-hint" class="lane-hint">Voiceovers: press Record voice or R</span></div>
             <div id="edit-drop" class="edit-drop" hidden></div>
             <div id="edit-playhead" class="edit-playhead"></div>
           </div>

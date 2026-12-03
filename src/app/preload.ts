@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('gpsDials', {
   loadTrack: (path: string) => ipcRenderer.invoke('load-track', path),
   loadClip: (path: string) => ipcRenderer.invoke('load-clip', path),
   loadAudio: (path: string) => ipcRenderer.invoke('load-audio', path),
+  saveRecording: (audio: ArrayBuffer, near: string | null) => ipcRenderer.invoke('save-recording', audio, near),
   titleStyles: () => ipcRenderer.invoke('title-styles'),
   saveTitleStyle: (style: unknown) => ipcRenderer.invoke('save-title-style', style),
   deleteTitleStyle: (name: string) => ipcRenderer.invoke('delete-title-style', name),
