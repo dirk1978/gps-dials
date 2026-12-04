@@ -1718,6 +1718,14 @@ api.onProxyProgress((fraction, path) => {
 });
 api.onSyncProgress((done, total) => { if (syncing) showSyncProgress(done, total); });
 api.onOverlayProgress(progress => {
+  if (progress.step) {
+    // Every part is made; what's left is joining them up and adding the music.
+    const { name, index, of } = progress.step;
+    const label = of > 1 ? `${name}, step ${index} of ${of}` : name;
+    setStatus(`Nearly done: ${label.toLowerCase()} (${(progress.fraction * 100).toFixed(0)}%)`);
+    showExportProgress(progress.fraction, label);
+    return;
+  }
   exportProgress.set(progress.clip, progress);
   if (videoProgress) videoProgress();
   else reportExport();

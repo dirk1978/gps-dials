@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
@@ -38,6 +38,8 @@ export interface BatchProgress {
   state: 'running' | 'done' | 'failed';
   fraction: number;
   error?: string;
+  /** Set for the steps after every part is made: joining them, then mixing in the music. */
+  step?: { name: string; index: number; of: number };
 }
 
 export function overlayPath(clip: string, format: OverlayFormat, outDir?: string): string {
@@ -47,11 +49,13 @@ export function overlayPath(clip: string, format: OverlayFormat, outDir?: string
 
 let running: UtilityProcess[] = [];
 let cancelled = false;
+let stepping: ChildProcess | null = null;
 let missingTiles = 0;
 
 export function cancelOverlays(): void {
   cancelled = true;
   for (const worker of running) worker.postMessage('cancel');
+  stepping?.kill();
 }
 
 function renderOne(workerPath: string, clip: string, job: object, report: (p: BatchProgress) => void): Promise<void> {
@@ -162,11 +166,41 @@ export function planVideo(item: VideoItem, settings: VideoSettings) {
 /** Joining and mixing copy gigabytes at 4K, so they run without holding up the window. */
 const ffmpeg = (args: string[]) => promisify(execFile)('ffmpeg', args, { maxBuffer: 16 * 1024 * 1024 });
 
-async function joinParts(parts: string[], outPath: string): Promise<void> {
+/**
+ * ffmpeg for a step that takes a while, telling how far through `length` seconds of video it is.
+ * Cancelling stops it.
+ */
+function ffmpegWithProgress(args: string[], length: number, progress: (fraction: number) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('ffmpeg', ['-progress', 'pipe:1', '-nostats', ...args], { windowsHide: true });
+    stepping = child;
+    let errors = '';
+    let pending = '';
+    child.stderr.on('data', chunk => { errors = (errors + chunk).slice(-4000); });
+    child.stdout.on('data', chunk => {
+      pending += chunk;
+      const lines = pending.split('\n');
+      pending = lines.pop()!;
+      for (const line of lines) {
+        // out_time_us, or out_time_ms in older builds, which also counts microseconds.
+        const match = /^out_time_[mu]s=(\d+)/.exec(line.trim());
+        if (match && length > 0) progress(Math.min(1, Number(match[1]) / 1e6 / length));
+      }
+    });
+    child.on('error', reject);
+    child.on('close', code => {
+      if (stepping === child) stepping = null;
+      if (code === 0) resolve();
+      else reject(new Error(cancelled ? 'Cancelled' : errors.trim() || `ffmpeg stopped with code ${code}`));
+    });
+  });
+}
+
+async function joinParts(parts: string[], outPath: string, length: number, progress: (fraction: number) => void): Promise<void> {
   const list = `${outPath}.parts.txt`;
   writeFileSync(list, parts.map(p => `file '${p.replaceAll("'", "'\\''")}'`).join('\n'));
   try {
-    await ffmpeg(['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', outPath]);
+    await ffmpegWithProgress(['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', outPath], length, progress);
   } finally {
     rmSync(list, { force: true });
   }
@@ -229,14 +263,24 @@ export async function exportVideo(workerPath: string, asked: VideoBatch, report:
   try {
     await Promise.all(Array.from({ length: VIDEO_PARALLEL }, lane));
     if (joined && !cancelled && failed === 0) {
-      if (!mixing) await joinParts(parts, batch.outPath);
-      else {
+      // Copying gigabytes at 4K takes minutes with nothing else to show, so each step says how far it is.
+      const length = batch.items.reduce((sum, i) => sum + i.to - i.from, 0);
+      const of = mixing ? 2 : 1;
+      const step = (name: string, index: number) => (fraction: number) => report({ clip: '', state: 'running', fraction, step: { name, index, of } });
+      if (!mixing) {
+        try {
+          await joinParts(parts, batch.outPath, length, step('Joining the parts', 1));
+        } catch (error) {
+          rmSync(batch.outPath, { force: true });
+          if (!cancelled) throw error;
+        }
+      } else {
         // Joined first without the music, then the music is mixed in while the picture is copied as it is.
         const silent = join(partsDir, 'joined.mp4');
-        await joinParts(parts, silent);
         const partial = `${batch.outPath}.part.mp4`;
         try {
-          await ffmpeg(mixArgs({
+          await joinParts(parts, silent, length, step('Joining the parts', 1));
+          await ffmpegWithProgress(mixArgs({
             input: silent,
             hasAudio: batch.settings.audio,
             clipVolume: batch.clipVolume ?? 1,
@@ -244,10 +288,12 @@ export async function exportVideo(workerPath: string, asked: VideoBatch, report:
             voice: batch.voice ?? [],
             duck: batch.duck ?? 0,
             speech: batch.speech ?? [],
-            duration: batch.items.reduce((sum, i) => sum + i.to - i.from, 0),
+            duration: length,
             output: partial,
-          }));
+          }), length, step('Adding the music', 2));
           renameSync(partial, batch.outPath);
+        } catch (error) {
+          if (!cancelled) throw error;
         } finally {
           rmSync(partial, { force: true });
         }
