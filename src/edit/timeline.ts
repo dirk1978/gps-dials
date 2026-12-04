@@ -364,6 +364,44 @@ export function removeItem(t: Timeline, id: string): Timeline {
   return { ...t, pieces: t.pieces.filter(p => p.id !== id), music: t.music.filter(m => m.id !== id), voice: t.voice.filter(m => m.id !== id), titles: t.titles.filter(m => m.id !== id), blurs: (t.blurs ?? []).filter(b => b.id !== id), captions: (t.captions ?? []).filter(c => c.id !== id) };
 }
 
+/**
+ * Keeps everything lined up with the footage after the pieces change: inserted, removed, moved,
+ * trimmed or given a transition. `after` is the changed timeline; its music, voiceovers, titles,
+ * blurs and subtitles each move with the moment in the clip they start at, as laid out in `before`.
+ * Whatever starts in footage that's gone moves to where it was; blurs and subtitles there, which
+ * belong to that footage, go with it. Anything after the last clip moves with the end.
+ */
+export function follow(before: Timeline, after: Timeline): Timeline {
+  if (before.pieces.length === 0 || after.pieces.length === 0) return after;
+  const newStarts = pieceStarts(after);
+  const oldEnd = videoLength(before);
+  const newEnd = videoLength(after);
+  const kept = new Map(after.pieces.map((p, i) => [p.id, i]));
+  const existed = new Set(before.pieces.map(p => p.id));
+  const place = (time: number): { time: number; gone: boolean } => {
+    if (time >= oldEnd - 1e-6) return { time: time + newEnd - oldEnd, gone: false };
+    const at = locate(before, time)!;
+    const { piece, clipTime, index } = at;
+    const into = (p: Piece) => clipTime >= p.from - 1e-6 && clipTime < p.to + 1e-6;
+    const i = kept.get(piece.id);
+    if (i != null && into(after.pieces[i])) return { time: newStarts[i] + clipTime - after.pieces[i].from, gone: false };
+    // Cut off its piece by a split: it's in the new piece made from the rest.
+    const split = after.pieces.findIndex(p => !existed.has(p.id) && p.path === piece.path && into(p));
+    if (split >= 0) return { time: newStarts[split] + clipTime - after.pieces[split].from, gone: false };
+    // Trimmed off its piece: to the end of the piece that was trimmed.
+    if (i != null) return { time: newStarts[i] + (clipTime < after.pieces[i].from ? 0 : pieceLength(after.pieces[i])), gone: true };
+    // Its piece was removed: to where the next piece left now starts.
+    const next = before.pieces.slice(index + 1).find(p => kept.has(p.id));
+    return { time: next ? newStarts[kept.get(next.id)!] : newEnd, gone: true };
+  };
+  const moved = <T extends { start: number }>(items: T[]) => items.map(item => ({ ...item, start: Math.max(0, place(item.start).time) }));
+  const footage = <T extends { start: number }>(items: T[]) => items.flatMap(item => {
+    const to = place(item.start);
+    return to.gone ? [] : [{ ...item, start: Math.max(0, to.time) }];
+  });
+  return { ...after, music: moved(after.music), voice: moved(after.voice), titles: moved(after.titles), blurs: footage(after.blurs ?? []), captions: footage(after.captions ?? []) };
+}
+
 /** Moves a piece so it ends up at `to` in the list as it is after the piece is taken out. */
 export function movePiece(t: Timeline, id: string, to: number): Timeline {
   const from = t.pieces.findIndex(p => p.id === id);

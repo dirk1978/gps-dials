@@ -2,7 +2,7 @@ import {
   DEFAULT_TRANSITION_S, EMPTY_TIMELINE, TRANSITIONS, addMusic, addPieces, addTitle, addVoice, pasteTitle, addBlur, changeBlur, trimBlur, pieceFades, fadeGain, volumeAt, setPieceFades, setVolumePoints, type VolumePoint, duckGain, blendAt, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
   MAX_ZOOM, WHOLE_FRAME, videoLength, pieceLength, pieceStarts, removeItem, setFraming, setTransition, splitAt, transitionLength, trimMusic, trimPiece, trimTitle, viewAt,
   type Framing, type View, addCaption, changeCaption, trimCaption, setCaptions, setCaptionStyle, newId,
-  type MusicItem, type Piece, type Timeline, type TransitionKind, addToBin, removeFromBin, type BinTrack,
+  type MusicItem, type Piece, type Timeline, type TransitionKind, addToBin, removeFromBin, follow, type BinTrack,
 } from '../../edit/timeline.ts';
 import { blurAt, placeBlur, type BlurItem } from '../../edit/blur.ts';
 import { creditFor, creditLine, licenceLabel, type Credit, type LibraryKind, type LibraryLength, type LibrarySearch, type LibrarySource, type LibrarySpeed, type LibraryVocals, type LibraryTrack } from '../../edit/music-library.ts';
@@ -1411,7 +1411,8 @@ export function createEditView(host: EditHost) {
       return clip ? [{ path, from: 0, to: clip.duration }] : [];
     });
     if (added.length === 0) return;
-    const next = addPieces(timeline, added, at);
+    // Everything already laid out moves with its clip, so an intro at the start pushes it all along.
+    const next = follow(timeline, addPieces(timeline, added, at));
     commit(next);
     if (timeline.pieces.length === added.length) fit();
   }
@@ -1429,7 +1430,7 @@ export function createEditView(host: EditHost) {
 
   function removeSelected(): void {
     if (!selected) return;
-    commit(removeItem(timeline, selected));
+    commit(follow(timeline, removeItem(timeline, selected)));
   }
 
   // ---- Drawing ----
@@ -2260,7 +2261,7 @@ export function createEditView(host: EditHost) {
       const piece = drag.base.pieces.find(p => p.id === trimming)!;
       const clipDuration = previews.get(piece.path)?.duration ?? host.clips().find(c => c.path === piece.path)?.duration ?? piece.to;
       const delta = (event.clientX - drag.startX) / pps;
-      timeline = trimPiece(drag.base, drag.id, drag.edge, drag.original + delta, clipDuration);
+      timeline = follow(drag.base, trimPiece(drag.base, drag.id, drag.edge, drag.original + delta, clipDuration));
       const trimmed = timeline.pieces.find(p => p.id === trimming)!;
       const index = timeline.pieces.indexOf(trimmed);
       // The player shows the frame at the edge being moved, so you can see where the cut falls.
@@ -2360,7 +2361,7 @@ export function createEditView(host: EditHost) {
       const index = dropIndex;
       dropIndex = null;
       if (finished.moved && index != null) {
-        const next = movePiece(timeline, finished.id, index);
+        const next = follow(timeline, movePiece(timeline, finished.id, index));
         const order = (t: Timeline) => t.pieces.map(p => p.id).join();
         if (order(next) !== order(timeline)) {
           commit(next);
@@ -2597,17 +2598,17 @@ export function createEditView(host: EditHost) {
     const piece = cutPiece();
     if (!piece) return;
     const kind = (event.target as HTMLSelectElement).value as TransitionKind | '';
-    commit(setTransition(timeline, piece.id, kind ? { kind, duration: piece.transition?.duration ?? DEFAULT_TRANSITION_S } : null));
+    commit(follow(timeline, setTransition(timeline, piece.id, kind ? { kind, duration: piece.transition?.duration ?? DEFAULT_TRANSITION_S } : null)));
   });
   $<HTMLInputElement>('edit-cut-length').addEventListener('change', event => {
     const piece = cutPiece();
     if (!piece?.transition) return;
-    commit(setTransition(timeline, piece.id, { ...piece.transition, duration: Math.max(0.1, Number((event.target as HTMLInputElement).value) || DEFAULT_TRANSITION_S) }));
+    commit(follow(timeline, setTransition(timeline, piece.id, { ...piece.transition, duration: Math.max(0.1, Number((event.target as HTMLInputElement).value) || DEFAULT_TRANSITION_S) })));
   });
   $('edit-cut-all').addEventListener('click', () => {
     const piece = cutPiece();
     if (!piece) return;
-    commit({ ...timeline, pieces: timeline.pieces.map((p, i) => (i === 0 ? p : setTransition({ ...timeline, pieces: [p] }, p.id, piece.transition ?? null).pieces[0])) });
+    commit(follow(timeline, { ...timeline, pieces: timeline.pieces.map((p, i) => (i === 0 ? p : setTransition({ ...timeline, pieces: [p] }, p.id, piece.transition ?? null).pieces[0])) }));
     host.status(piece.transition ? 'Every cut now has this transition.' : 'Every cut is now a straight cut.');
   });
   $('edit-title-remove').addEventListener('click', removeSelected);

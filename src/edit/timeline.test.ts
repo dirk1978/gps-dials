@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { audibleMusic, duckExpression, mixArgs, pieceFadeFilter, pieceSoundFilter, volumeExpression } from './mix.ts';
 import {
   EMPTY_TIMELINE, MIN_PIECE_S, addMusic, addPieces, changeMusic, duration, locate, movePiece, musicGain, normaliseTimeline,
-  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, pasteTitle, addBlur, trimBlur, pieceFades, fadeGain, volumeAt, setPieceFades, setVolumePoints, blendAt, sections, setTransition, transitionLength, addVoice, duckGain, DUCK_RAMP_S, setFraming, viewAt, endFade, addToBin, removeFromBin,
+  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, pasteTitle, addBlur, trimBlur, pieceFades, fadeGain, volumeAt, setPieceFades, setVolumePoints, blendAt, sections, setTransition, transitionLength, addVoice, duckGain, DUCK_RAMP_S, setFraming, viewAt, endFade, addToBin, removeFromBin, follow,
 } from './timeline.ts';
 
 const three = (): Timeline => addPieces(EMPTY_TIMELINE, [
@@ -362,4 +362,33 @@ test('music asked to keep playing carries the video on over black until it ends'
   assert.equal(duration(changeMusic(t, id, { to: 3 })), pictures, 'music ending before the clips changes nothing');
   assert.equal(normaliseTimeline(JSON.parse(JSON.stringify(t))).music[0].runOn, true);
   assert.equal(duration({ ...t, pieces: [] }), 0);
+});
+
+test('everything moves with its footage when clips are inserted, removed, moved or trimmed', () => {
+  // a: 0-10, b: 10-13, c: 13-15.
+  let t = addMusic(three(), { path: 'song.mp3', name: 'song', duration: 60 }, 0);
+  t = addTitle(t, 11);
+  t = { ...t, captions: [{ id: 'c1', start: 11.5, length: 1, text: 'hi' }, { id: 'c2', start: 14, length: 0.5, text: 'end' }] };
+  const at = (x: Timeline) => [x.music[0].start, x.titles[0].start, ...x.captions.map(c => c.start)];
+
+  // A 4 s intro at the start pushes everything along.
+  const intro = follow(t, addPieces(t, [{ path: 'intro.mp4', from: 0, to: 4 }], 0));
+  assert.deepEqual(at(intro), [4, 15, 15.5, 18]);
+
+  // Taking b out: its title goes to where b was, its subtitle goes with it, and c's subtitle moves up.
+  const b = t.pieces[1].id;
+  const gone = follow(t, removeItem(t, b));
+  assert.deepEqual(at(gone), [0, 10, 11]);
+
+  // Moving c to the front takes its subtitle with it.
+  const moved = follow(t, movePiece(t, t.pieces[2].id, 0));
+  assert.equal(moved.captions.find(c => c.id === 'c2')!.start, 1);
+  assert.equal(moved.titles[0].start, 13, 'b now starts at 12');
+
+  // Trimming 2 s off the end of a moves everything after it back by 2.
+  const trimmed = follow(t, trimPiece(t, t.pieces[0].id, 'to', 8, 10));
+  assert.deepEqual(at(trimmed), [0, 9, 9.5, 12]);
+
+  // Splitting moves nothing.
+  assert.deepEqual(at(follow(t, splitAt(t, 12))), at(t));
 });
