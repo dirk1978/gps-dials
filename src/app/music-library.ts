@@ -2,10 +2,15 @@
  * The main process's side of the music library: it asks Jamendo or Openverse, plays previews through the
  * app's own media scheme, and downloads the tracks you choose. Only tracks a search returned can
  * be previewed or downloaded, so the window can't be used to fetch anything else.
+ *
+ * Requests go through Electron's net.fetch, Chromium's own network code. Node's fetch trips an
+ * internal check and throws in the main process when a server closes a preview the player has paused
+ * reading while it buffers.
  */
 
 import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { net } from 'electron';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { parseResults, searchUrl, trackFileName, type LibrarySearch, type LibraryTrack } from '../edit/music-library.ts';
@@ -24,7 +29,7 @@ export async function searchLibrary(search: LibrarySearch): Promise<{ tracks: Li
   const name = search.source === 'jamendo' ? 'Jamendo' : 'Openverse';
   let response: Response;
   try {
-    response = await fetch(searchUrl(search), { headers: { 'User-Agent': userAgent, Accept: 'application/json' } });
+    response = await net.fetch(searchUrl(search), { headers: { 'User-Agent': userAgent, Accept: 'application/json' } });
   } catch {
     throw new Error(`Couldn't reach ${name}. Check the internet connection and try again.`);
   }
@@ -49,7 +54,7 @@ export async function servePreview(host: string, request: Request): Promise<Resp
   const url = previews.get(host);
   if (!url) return null;
   const range = request.headers.get('range');
-  const upstream = await fetch(url, { headers: { 'User-Agent': userAgent, ...(range ? { Range: range } : {}) } });
+  const upstream = await net.fetch(url, { headers: { 'User-Agent': userAgent, ...(range ? { Range: range } : {}) } });
   const headers = new Headers({ 'Content-Type': upstream.headers.get('content-type') ?? 'audio/mpeg' });
   for (const name of ['content-length', 'content-range', 'accept-ranges']) {
     const value = upstream.headers.get(name);
@@ -69,7 +74,7 @@ export async function downloadTrack(id: string, folders: string[]): Promise<stri
     const part = `${path}.part`;
     try {
       mkdirSync(folder, { recursive: true });
-      const response = await fetch(track.url, { headers: { 'User-Agent': userAgent } });
+      const response = await net.fetch(track.url, { headers: { 'User-Agent': userAgent } });
       if (!response.ok || !response.body) throw new Error(`The track couldn't be downloaded (${response.status}).`);
       await pipeline(Readable.fromWeb(response.body as never), createWriteStream(part));
       renameSync(part, path);
