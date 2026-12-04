@@ -553,7 +553,7 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 .bin-name { grid-column: 1 / -1; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bin-used { grid-row: 1; grid-column: 3; justify-self: end; font-size: 11px; color: var(--good); }
 
-.edit-inspector { display: flex; flex-direction: column; gap: 8px; padding: 0 14px 14px; overflow-y: auto; }
+.edit > .edit-inspector { display: flex; flex-direction: column; gap: 8px; padding: 0 14px 14px; overflow-y: auto; }
 .edit-inspector h2 { padding-left: 0; padding-right: 0; }
 .edit-inspector label:not(.check) { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 12px; }
 .edit-inspector input[type="number"] { width: 100%; }

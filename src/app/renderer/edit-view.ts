@@ -689,6 +689,8 @@ export function createEditView(host: EditHost) {
   // ---- Speech ----
 
   let speechBusy = false;
+  /** Whether this app's ffmpeg can find speech. Assumed so until it says otherwise. */
+  let speechAvailable = true;
   let speechReady: Promise<void> | null = null;
 
   /** Fills in the accuracy choices once, and says so if this computer can't find speech. */
@@ -704,6 +706,8 @@ export function createEditView(host: EditHost) {
       }));
       select.value = models.some(m => m.id === chosen) ? chosen : 'base';
       $<HTMLSelectElement>('edit-speech-language').value = localStorage.getItem('speech-language') ?? 'en';
+      speechAvailable = supported;
+      renderSpeech();
       if (!supported) {
         $<HTMLButtonElement>('edit-speech-find').disabled = true;
         $('edit-speech-note').textContent = 'Finding speech isn\'t available in this version of the app on this computer. You can still add subtitles by hand: press C.';
@@ -755,7 +759,10 @@ export function createEditView(host: EditHost) {
     $('edit-speech-progress').hidden = !speechBusy;
     $<HTMLInputElement>('edit-captions-show').checked = timeline.captionStyle.show;
     $<HTMLInputElement>('edit-duck-speech').checked = timeline.duckSpeech;
-    $<HTMLInputElement>('edit-duck-speech').disabled = timeline.captions.length === 0 && !timeline.duckSpeech;
+    // With no subtitles, ticking it finds the speech first, which needs speech to be findable here.
+    const stuck = !speechAvailable && timeline.captions.length === 0 && !timeline.duckSpeech;
+    $<HTMLInputElement>('edit-duck-speech').disabled = stuck;
+    $<HTMLInputElement>('edit-music-duck-speech').disabled = stuck;
   }
 
   function renderBlurPanel(b: BlurItem): void {
