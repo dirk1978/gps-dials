@@ -1118,6 +1118,7 @@ async function loadProject(path: string): Promise<void> {
     projectTitle = projectName(path);
     const gone = new Set(missing);
     folderClips = project.clips.filter(c => !gone.has(c.path));
+    editView.clipsChanged();
     folderTracks = project.tracks.filter(t => !gone.has(t.path));
     for (const [trackPath, results] of Object.entries(project.sessions)) {
       sessions.set(trackPath, new Map(results.filter(r => !gone.has(r.path)).map(r => [r.path, r])));
@@ -1342,6 +1343,7 @@ async function openFolder(dir: string): Promise<void> {
     setStatus('Looking through the folder');
     const found = await api.scanFolder(dir);
     folderClips = found.clips;
+    editView.clipsChanged();
     folderTracks = found.tracks;
     sessions.clear();
     autoStarts.clear();
@@ -1408,6 +1410,8 @@ function listClip(loaded: Clip): void {
   if (folderClips.some(c => c.path === loaded.path)) return;
   folderClips = [...folderClips, { path: loaded.path, name: loaded.name, clockTime: loaded.clockTime, duration: loaded.duration }]
     .sort((a, b) => a.clockTime - b.clockTime);
+  // The Edit tab may be open already, so its list of clips is drawn again to show this one.
+  editView.clipsChanged();
 }
 
 /** A clip's own drone track beats whatever is selected, unless that track covers the clip anyway. */
