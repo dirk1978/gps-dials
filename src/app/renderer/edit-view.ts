@@ -2397,17 +2397,31 @@ export function createEditView(host: EditHost) {
   }, { passive: false });
 
   const videoLane = $('edit-video-lane');
+  // Only the drop marker moves while a clip is dragged over. Drawing the whole timeline on every
+  // dragover, which comes many times a second, swamped a big project and swapped the lane's
+  // contents out from under the pointer, firing yet more drag events.
+  const showDrop = (index: number | null) => {
+    if (index === dropIndex) return;
+    dropIndex = index;
+    const marker = $('edit-drop');
+    marker.hidden = index == null;
+    if (index == null) return;
+    const starts = pieceStarts(timeline);
+    marker.style.top = `${videoLane.offsetTop}px`;
+    marker.style.height = `${videoLane.offsetHeight}px`;
+    marker.style.left = `${x(index < starts.length ? starts[index] : videoLength(timeline))}px`;
+  };
   videoLane.addEventListener('dragover', event => {
     if (!event.dataTransfer?.types.includes(CLIP_TYPE)) return;
     event.preventDefault();
     event.stopPropagation();
     event.dataTransfer.dropEffect = 'copy';
-    dropIndex = insertionIndex(event.clientX);
-    render();
+    showDrop(insertionIndex(event.clientX));
   });
-  videoLane.addEventListener('dragleave', () => {
-    dropIndex = null;
-    render();
+  videoLane.addEventListener('dragleave', event => {
+    // Moving between the blocks inside the lane isn't leaving it.
+    if (videoLane.contains(event.relatedTarget as Node)) return;
+    showDrop(null);
   });
   videoLane.addEventListener('drop', event => {
     const path = event.dataTransfer?.getData(CLIP_TYPE);
