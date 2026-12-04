@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { audibleMusic, duckExpression, mixArgs, pieceFadeFilter, pieceSoundFilter, volumeExpression } from './mix.ts';
 import {
   EMPTY_TIMELINE, MIN_PIECE_S, addMusic, addPieces, changeMusic, duration, locate, movePiece, musicGain, normaliseTimeline,
-  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, pasteTitle, pieceFades, fadeGain, volumeAt, setPieceFades, setVolumePoints, blendAt, sections, setTransition, transitionLength, addVoice, duckGain, DUCK_RAMP_S, setFraming, viewAt, endFade,
+  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, pasteTitle, addBlur, trimBlur, pieceFades, fadeGain, volumeAt, setPieceFades, setVolumePoints, blendAt, sections, setTransition, transitionLength, addVoice, duckGain, DUCK_RAMP_S, setFraming, viewAt, endFade,
 } from './timeline.ts';
 
 const three = (): Timeline => addPieces(EMPTY_TIMELINE, [
@@ -80,6 +80,18 @@ test('the export follows the same volume line and fades', () => {
   assert.match(pieceSoundFilter(points, 1, 10)!, /^volume='if\(lt\(\(t\+1\),2\),1,.*':eval=frame$/);
   assert.equal(pieceFadeFilter(10, 0, 4), 'fade=t=out:st=6:d=4');
   assert.equal(pieceFadeFilter(10), null);
+});
+
+test('blurs are added, trimmed without moving, removed and saved', () => {
+  let t = addBlur(three(), 5);
+  const id = t.blurs[0].id;
+  t = { ...t, blurs: [{ ...t.blurs[0], points: [{ at: 0, x: 0.3, y: 0.5 }, { at: 3, x: 0.7, y: 0.5 }] }] };
+  t = trimBlur(t, id, 'from', 6);
+  assert.deepEqual([t.blurs[0].start, t.blurs[0].length], [6, 3]);
+  assert.deepEqual(t.blurs[0].points.map(p => [p.at, p.x]), [[0, 0.3], [2, 0.7]], 'each position stays at its moment');
+  assert.deepEqual(normaliseTimeline(JSON.parse(JSON.stringify(t))).blurs, t.blurs);
+  assert.deepEqual(removeItem(t, id).blurs, []);
+  assert.deepEqual(normaliseTimeline({ pieces: [] }).blurs, [], 'older projects have none');
 });
 
 test('pieces play back to back', () => {

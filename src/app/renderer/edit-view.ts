@@ -1,9 +1,10 @@
 import {
-  DEFAULT_TRANSITION_S, EMPTY_TIMELINE, TRANSITIONS, addMusic, addPieces, addTitle, addVoice, pasteTitle, pieceFades, fadeGain, volumeAt, setPieceFades, setVolumePoints, type VolumePoint, duckGain, blendAt, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
+  DEFAULT_TRANSITION_S, EMPTY_TIMELINE, TRANSITIONS, addMusic, addPieces, addTitle, addVoice, pasteTitle, addBlur, changeBlur, trimBlur, pieceFades, fadeGain, volumeAt, setPieceFades, setVolumePoints, type VolumePoint, duckGain, blendAt, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
   MAX_ZOOM, WHOLE_FRAME, pieceLength, pieceStarts, removeItem, setFraming, setTransition, splitAt, transitionLength, trimMusic, trimPiece, trimTitle, viewAt,
   type Framing, type View,
   type MusicItem, type Piece, type Timeline, type TransitionKind,
 } from '../../edit/timeline.ts';
+import { blurAt, placeBlur, type BlurItem } from '../../edit/blur.ts';
 import { TITLE_TEMPLATES, drawTitle, type Picture, type TitleCtx, type TitleItem, type TitleStyle } from '../../edit/titles.ts';
 import { FONTS } from '../../overlay/template.ts';
 
@@ -96,6 +97,8 @@ type Drag =
   | { kind: 'title-move'; id: string; startX: number; moved: boolean; base: Timeline; original: number }
   | { kind: 'title-trim'; id: string; edge: 'from' | 'to'; base: Timeline }
   | { kind: 'seek' }
+  | { kind: 'blur-move'; id: string; startX: number; moved: boolean; base: Timeline; original: number }
+  | { kind: 'blur-trim'; id: string; edge: 'from' | 'to'; base: Timeline }
   | { kind: 'fade'; id: string; which: 'in' | 'out'; base: Timeline }
   | { kind: 'volume'; id: string; index: number; base: Timeline }
   | { kind: 'zoom'; startX: number; startPps: number; anchor: number; moved: boolean };
@@ -118,6 +121,7 @@ export function createEditView(host: EditHost) {
   const musicHint = $('edit-music-hint');
   const titleHint = $('edit-title-hint');
   const voiceHint = $('edit-voice-hint');
+  const blurHint = $('edit-blur-hint');
   let recorder: MediaRecorder | null = null;
   /** Your own title templates, saved for every project. */
   let myStyles: TitleStyle[] = [];
@@ -170,7 +174,7 @@ export function createEditView(host: EditHost) {
     // The pieces may have moved under the player, so it starts again from where it is.
     if (playing) pause();
     time = clamp(time, 0, duration(timeline));
-    const known = (id: string) => timeline.pieces.some(p => p.id === id) || timeline.music.some(m => m.id === id) || timeline.voice.some(m => m.id === id) || timeline.titles.some(m => m.id === id);
+    const known = (id: string) => timeline.pieces.some(p => p.id === id) || timeline.music.some(m => m.id === id) || timeline.voice.some(m => m.id === id) || timeline.titles.some(m => m.id === id) || timeline.blurs.some(b => b.id === id);
     if (selected && !known(selected.replace(/^cut:/, ''))) selected = null;
     host.edited();
     prepareAll();
@@ -454,18 +458,146 @@ export function createEditView(host: EditHost) {
     }
     canvas.style.width = `${cssWidth}px`;
     canvas.style.height = `${cssHeight}px`;
+    const dialCanvas = $<HTMLCanvasElement>('edit-dials');
+    if (dialCanvas.width !== width || dialCanvas.height !== height) {
+      dialCanvas.width = width;
+      dialCanvas.height = height;
+    }
+    dialCanvas.style.width = canvas.style.width;
+    dialCanvas.style.height = canvas.style.height;
     const ctx = canvas.getContext('2d')!;
+    const dialCtx = dialCanvas.getContext('2d')!;
     ctx.clearRect(0, 0, width, height);
+    dialCtx.clearRect(0, 0, width, height);
+    renderBlurs(cssWidth, cssHeight);
     if (!at) return;
     // The dials go under the titles, as they do in the export.
     if ($<HTMLInputElement>('edit-show-dials').checked) {
-      ctx.globalAlpha = blendAt(timeline, time) ? 1 : fadeGain(at.piece, pieceFades(timeline, at.index), at.clipTime);
-      host.drawDials(ctx, width, height, at.piece.path, at.clipTime);
-      ctx.globalAlpha = 1;
+      dialCtx.globalAlpha = blendAt(timeline, time) ? 1 : fadeGain(at.piece, pieceFades(timeline, at.index), at.clipTime);
+      host.drawDials(dialCtx, width, height, at.piece.path, at.clipTime);
+      dialCtx.globalAlpha = 1;
     }
     for (const title of timeline.titles) {
       drawTitle(ctx as unknown as TitleCtx, title, width, height, time - title.start, logoFor(title.style.logo) as unknown as Picture | null);
     }
+  }
+
+  // ---- Blurs ----
+
+  /** Whether dragging a blur sets where it is at the playhead, rather than moving all of it. */
+  let followBlur = false;
+  let blurDrag: { id: string; mode: 'move' | 'size'; x: number; y: number; base: Timeline; from: BlurItem } | null = null;
+
+  /** The blurs showing now, over the picture, as the export will draw them. */
+  function renderBlurs(cssWidth: number, cssHeight: number): void {
+    const layer = $('edit-blurs');
+    layer.style.width = `${cssWidth}px`;
+    layer.style.height = `${cssHeight}px`;
+    const showing = timeline.pieces.length ? timeline.blurs.filter(b => time >= b.start && time <= b.start + b.length) : [];
+    layer.replaceChildren(...showing.map(b => {
+      const box = document.createElement('div');
+      box.className = `edit-blur-box ${b.shape}${b.id === selected ? ' selected' : ''}`;
+      box.dataset.blur = b.id;
+      const { x: cx, y: cy } = blurAt(b, time - b.start);
+      box.style.left = `${(cx - b.w / 2) * 100}%`;
+      box.style.top = `${(cy - b.h / 2) * 100}%`;
+      box.style.width = `${b.w * 100}%`;
+      box.style.height = `${b.h * 100}%`;
+      // ffmpeg's two box blurs come out close to a Gaussian about this wide.
+      box.style.backdropFilter = `blur(${(b.strength * cssWidth * 0.8).toFixed(1)}px)`;
+      if (b.id === selected) {
+        const size = document.createElement('span');
+        size.className = 'edit-blur-size';
+        size.dataset.size = '1';
+        box.append(size);
+      }
+      return box;
+    }));
+  }
+
+  function addBlurHere(): void {
+    if (timeline.pieces.length === 0) {
+      host.status('Add clips to the timeline first, then blurs over them.');
+      return;
+    }
+    const next = addBlur(timeline, Math.min(time, Math.max(0, duration(timeline) - 1)));
+    selected = next.blurs.at(-1)!.id;
+    commit(next);
+    host.status('Added a blur. Drag it over what you want hidden, and drag its corner to size it.');
+  }
+
+  function onBlurDown(event: PointerEvent): void {
+    const box = (event.target as HTMLElement).closest<HTMLElement>('.edit-blur-box');
+    if (!box || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const blur = timeline.blurs.find(b => b.id === box.dataset.blur)!;
+    if (selected !== blur.id) {
+      selected = blur.id;
+      render();
+    }
+    $('edit-blurs').setPointerCapture(event.pointerId);
+    blurDrag = { id: blur.id, mode: (event.target as HTMLElement).dataset.size ? 'size' : 'move', x: event.clientX, y: event.clientY, base: timeline, from: blur };
+  }
+
+  function onBlurMove(event: PointerEvent): void {
+    if (!blurDrag) return;
+    const area = $('edit-blurs').getBoundingClientRect();
+    const dx = (event.clientX - blurDrag.x) / area.width;
+    const dy = (event.clientY - blurDrag.y) / area.height;
+    const b = blurDrag.from;
+    const into = time - b.start;
+    if (blurDrag.mode === 'size') {
+      timeline = changeBlur(blurDrag.base, b.id, { w: b.w + 2 * dx, h: b.h + 2 * dy });
+    } else {
+      const now = blurAt(b, into);
+      timeline = { ...blurDrag.base, blurs: blurDrag.base.blurs.map(x => (x.id === b.id ? placeBlur(b, into, now.x + dx, now.y + dy, followBlur) : x)) };
+    }
+    renderInspector();
+    drawTitles();
+  }
+
+  function onBlurUp(event: PointerEvent): void {
+    if (!blurDrag) return;
+    const { base } = blurDrag;
+    blurDrag = null;
+    $('edit-blurs').releasePointerCapture?.(event.pointerId);
+    if (timeline !== base) commit(timeline, base);
+  }
+
+  function blurBlock(b: BlurItem): HTMLElement {
+    const block = document.createElement('div');
+    block.className = 'edit-blur';
+    block.dataset.id = b.id;
+    block.style.left = `${x(b.start)}px`;
+    block.style.width = `${Math.max(2, x(b.length))}px`;
+    if (b.id === selected) block.classList.add('selected');
+    block.title = `Blur at ${host.clock(b.start, true)} for ${host.clock(b.length, true)}${b.points.length > 1 ? `, following ${b.points.length} places` : ''}`;
+    const label = document.createElement('span');
+    label.className = 'edit-label';
+    label.textContent = b.points.length > 1 ? `Blur, ${b.points.length} places` : 'Blur';
+    block.append(label, edge('from'), edge('to'));
+    return block;
+  }
+
+  function renderBlurPanel(b: BlurItem): void {
+    const focused = document.activeElement;
+    const put = (id: string, value: number) => {
+      const input = $<HTMLInputElement>(id);
+      if (focused !== input) input.value = String(Number(value.toFixed(2)));
+    };
+    put('edit-blur-start', b.start);
+    put('edit-blur-length', b.length);
+    put('edit-blur-strength', Math.round(b.strength * 1000));
+    put('edit-blur-w', Math.round(b.w * 100));
+    put('edit-blur-h', Math.round(b.h * 100));
+    $('edit-blur-strength-value').textContent = `${Math.round(b.strength * 1000)}`;
+    $('edit-blur-w-value').textContent = `${Math.round(b.w * 100)}%`;
+    $('edit-blur-h-value').textContent = `${Math.round(b.h * 100)}%`;
+    $<HTMLSelectElement>('edit-blur-shape').value = b.shape;
+    $<HTMLInputElement>('edit-blur-follow').checked = followBlur;
+    $('edit-blur-points').textContent = b.points.length > 1 ? `Follows ${b.points.length} places you've set.` : 'Stays in one place.';
+    $<HTMLButtonElement>('edit-blur-still').disabled = b.points.length < 2;
   }
 
   /** The copied title, kept while the app is open, so it can be pasted into any project. */
@@ -1078,7 +1210,7 @@ export function createEditView(host: EditHost) {
   function render(): void {
     if (!visible) return;
     const length = duration(timeline);
-    const musicEnd = Math.max(0, ...[...timeline.music, ...timeline.voice].map(m => m.start + musicLength(m)), ...timeline.titles.map(t => t.start + t.length));
+    const musicEnd = Math.max(0, ...[...timeline.music, ...timeline.voice].map(m => m.start + musicLength(m)), ...timeline.titles.map(t => t.start + t.length), ...timeline.blurs.map(b => b.start + b.length));
     const width = Math.max($('edit-timeline').clientWidth, x(Math.max(length, musicEnd)) + 200);
     $('edit-lanes').style.width = `${width}px`;
     renderRuler(width);
@@ -1097,6 +1229,8 @@ export function createEditView(host: EditHost) {
     }));
     voiceHint.hidden = timeline.voice.length > 0;
     $('edit-title-lane').replaceChildren(titleHint, ...timeline.titles.map(titleBlock));
+    $('edit-blur-lane').replaceChildren(blurHint, ...timeline.blurs.map(blurBlock));
+    blurHint.hidden = timeline.blurs.length > 0;
     titleHint.hidden = timeline.titles.length > 0;
     const marker = $('edit-drop');
     marker.hidden = dropIndex == null;
@@ -1108,6 +1242,9 @@ export function createEditView(host: EditHost) {
     renderPlayhead();
     renderTime();
     renderInspector();
+    // The blur boxes show which one is picked, so they follow the selection too.
+    const blurLayer = $('edit-blurs');
+    if (blurLayer.style.width) renderBlurs(parseFloat(blurLayer.style.width), parseFloat(blurLayer.style.height));
     $<HTMLButtonElement>('edit-undo').disabled = past.length === 0;
     $<HTMLButtonElement>('edit-redo').disabled = future.length === 0;
     $<HTMLButtonElement>('edit-split').disabled = timeline.pieces.length === 0;
@@ -1170,12 +1307,15 @@ export function createEditView(host: EditHost) {
     $<HTMLInputElement>('edit-clip-volume').value = String(Math.round(timeline.clipVolume * 100));
     $('edit-clip-volume-value').textContent = `${Math.round(timeline.clipVolume * 100)}%`;
     const title = timeline.titles.find(t => t.id === selected);
+    const blur = timeline.blurs.find(b => b.id === selected);
+    $('edit-blur-panel').hidden = !blur;
+    if (blur) renderBlurPanel(blur);
     const cutIndex = selected?.startsWith('cut:') ? timeline.pieces.findIndex(p => p.id === selected!.slice(4)) : -1;
     $('edit-piece-panel').hidden = !piece;
     $('edit-music-panel').hidden = !music;
     $('edit-title-panel').hidden = !title;
     $('edit-cut-panel').hidden = cutIndex < 1;
-    const anything = Boolean(piece || music || title || cutIndex >= 1);
+    const anything = Boolean(piece || music || title || blur || cutIndex >= 1);
     $('edit-nothing').hidden = anything;
     $('edit-sound-panel').hidden = anything;
     // Something newly picked starts at the top of its own panel.
@@ -1301,7 +1441,7 @@ export function createEditView(host: EditHost) {
 
   function pieceAt(target: EventTarget | null): { block: HTMLElement; edge: 'from' | 'to' | null } | null {
     const el = target as HTMLElement | null;
-    const block = el?.closest<HTMLElement>('.edit-piece, .edit-music, .edit-title');
+    const block = el?.closest<HTMLElement>('.edit-piece, .edit-music, .edit-title, .edit-blur');
     if (!block) return null;
     return { block, edge: (el?.dataset.edge as 'from' | 'to' | undefined) ?? null };
   }
@@ -1384,7 +1524,14 @@ export function createEditView(host: EditHost) {
     const piece = timeline.pieces.find(p => p.id === id);
     const music = timeline.music.find(m => m.id === id) ?? timeline.voice.find(m => m.id === id);
     const title = timeline.titles.find(m => m.id === id);
-    if (title) {
+    const blur = timeline.blurs.find(b => b.id === id);
+    if (blur) {
+      drag = hit.edge
+        ? { kind: 'blur-trim', id, edge: hit.edge, base: timeline }
+        : { kind: 'blur-move', id, startX: event.clientX, moved: false, base: timeline, original: blur.start };
+      // Showing the blur straight away makes it easy to place.
+      if (time < blur.start || time > blur.start + blur.length) seek(blur.start + Math.min(0.5, blur.length / 2));
+    } else if (title) {
       lastStyle = title.style;
       drag = hit.edge
         ? { kind: 'title-trim', id, edge: hit.edge, base: timeline }
@@ -1493,6 +1640,21 @@ export function createEditView(host: EditHost) {
       timeline = trimMusic(drag.base, drag.id, drag.edge, timeAtX(event.clientX));
       render();
     }
+    if (drag.kind === 'blur-move') {
+      const delta = (event.clientX - drag.startX) / pps;
+      if (!drag.moved && Math.abs(event.clientX - drag.startX) < DRAG_START_PX) return;
+      drag.moved = true;
+      timeline = changeBlur(drag.base, drag.id, { start: snapToCut(Math.max(0, drag.original + delta)) });
+      render();
+      drawTitles();
+      return;
+    }
+    if (drag.kind === 'blur-trim') {
+      timeline = trimBlur(drag.base, drag.id, drag.edge, snapToCut(timeAtX(event.clientX)));
+      render();
+      drawTitles();
+      return;
+    }
     if (drag.kind === 'title-move') {
       const delta = (event.clientX - drag.startX) / pps;
       if (!drag.moved && Math.abs(event.clientX - drag.startX) < DRAG_START_PX) return;
@@ -1551,7 +1713,7 @@ export function createEditView(host: EditHost) {
       render();
       return;
     }
-    if ((finished.kind === 'music-move' || finished.kind === 'title-move') && !finished.moved) {
+    if ((finished.kind === 'music-move' || finished.kind === 'title-move' || finished.kind === 'blur-move') && !finished.moved) {
       render();
       return;
     }
@@ -1728,6 +1890,51 @@ export function createEditView(host: EditHost) {
     host.status(piece.transition ? 'Every cut now has this transition.' : 'Every cut is now a straight cut.');
   });
   $('edit-title-remove').addEventListener('click', removeSelected);
+  $('edit-blur-remove').addEventListener('click', removeSelected);
+  $('edit-add-blur').addEventListener('click', addBlurHere);
+  const blurLayer = $('edit-blurs');
+  blurLayer.addEventListener('pointerdown', onBlurDown);
+  blurLayer.addEventListener('pointermove', onBlurMove);
+  blurLayer.addEventListener('pointerup', onBlurUp);
+  blurLayer.addEventListener('pointercancel', onBlurUp);
+  const selectedBlur = () => timeline.blurs.find(b => b.id === selected) ?? null;
+  /** A blur box changes the preview as you drag a slider, and counts as one change for undo. */
+  let blurBase: Timeline | null = null;
+  const blurField = (id: string, read: (value: number, b: BlurItem) => Partial<Omit<BlurItem, 'id'>>) => {
+    const input = $<HTMLInputElement>(id);
+    input.addEventListener('input', () => {
+      const b = selectedBlur();
+      if (!b) return;
+      blurBase ??= timeline;
+      timeline = changeBlur(blurBase, b.id, read(Number(input.value), b));
+      renderInspector();
+      render();
+      drawTitles();
+    });
+    input.addEventListener('change', () => {
+      if (blurBase && timeline !== blurBase) commit(timeline, blurBase);
+      blurBase = null;
+    });
+  };
+  blurField('edit-blur-start', value => ({ start: Math.max(0, value || 0) }));
+  blurField('edit-blur-length', value => ({ length: value || 0 }));
+  blurField('edit-blur-strength', value => ({ strength: value / 1000 }));
+  blurField('edit-blur-w', value => ({ w: value / 100 }));
+  blurField('edit-blur-h', value => ({ h: value / 100 }));
+  $<HTMLSelectElement>('edit-blur-shape').addEventListener('change', event => {
+    const b = selectedBlur();
+    if (b) commit(changeBlur(timeline, b.id, { shape: (event.target as HTMLSelectElement).value as BlurItem['shape'] }));
+  });
+  $<HTMLInputElement>('edit-blur-follow').addEventListener('change', event => {
+    followBlur = (event.target as HTMLInputElement).checked;
+    host.status(followBlur ? 'Following: step through the video and drag the blur back over what it hides whenever it drifts.' : 'Dragging the blur now moves all of it.');
+  });
+  $('edit-blur-still').addEventListener('click', () => {
+    const b = selectedBlur();
+    if (!b) return;
+    const here = blurAt(b, clamp(time - b.start, 0, b.length));
+    commit(changeBlur(timeline, b.id, { points: [{ at: 0, ...here }] }));
+  });
 
   const selectedTitle = () => timeline.titles.find(t => t.id === selected) ?? null;
   /** A title box changes the preview as you type or drag, and counts as one change for undo. */
@@ -1899,6 +2106,7 @@ export function createEditView(host: EditHost) {
         else void play();
       } else if (key === 's') split();
       else if (key === 't') addTitleHere();
+      else if (key === 'b') addBlurHere();
       else if (key === 'r') void toggleRecording();
       else if (key === 'delete' || key === 'backspace') removeSelected();
       else if (key === ',' || key === 'arrowleft') frameStep(event.shiftKey ? -10 : -1);
@@ -1936,7 +2144,7 @@ export function createEditView(host: EditHost) {
     redraw: () => { if (visible) drawTitles(); },
     addMusic: (path: string, at = time) => addMusicFile(path, at),
     restore(saved: Timeline): void {
-      timeline = saved;
+      timeline = { ...saved, blurs: saved.blurs ?? [] };
       past = [];
       future = [];
       selected = null;

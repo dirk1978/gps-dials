@@ -136,6 +136,7 @@
           <button id="edit-add-music" title="Add a music file at the playhead. You can also drop music files onto the music track.">Add music</button>
           <button id="edit-add-title" title="Add a title at the playhead (T)">Add title</button>
           <button id="edit-paste-title" title="Paste the copied title at the playhead (Ctrl+V)" disabled>Paste title</button>
+          <button id="edit-add-blur" title="Blur a face, number plate or anything else, from the playhead (B)">Add blur</button>
         </div>
         <p class="hint edit-bin-hint">Drag clips onto the timeline, or double-click one to add it to the end.</p>
         <ul id="edit-bin" class="edit-bin"></ul>
@@ -145,6 +146,8 @@
         <div class="stage" id="edit-stage">
           <div class="edit-layer"><video id="edit-video-a" preload="auto"></video></div>
           <div class="edit-layer"><video id="edit-video-b" preload="auto"></video></div>
+          <canvas id="edit-dials" aria-hidden="true"></canvas>
+          <div id="edit-blurs" class="edit-blurs"></div>
           <canvas id="edit-titles" aria-label="Titles"></canvas>
           <div id="edit-empty" class="empty">Add clips to the timeline to start editing</div>
           <div id="edit-waiting" class="empty" hidden>Preparing this clip's preview</div>
@@ -233,6 +236,31 @@
           <p id="edit-cut-note" class="hint"></p>
           <button id="edit-cut-all" title="Give every cut on the timeline this transition">Use on every cut</button>
         </div>
+        <div id="edit-blur-panel" hidden>
+          <div class="edit-panel-head"><button class="edit-done" title="Back to sound and shortcuts (Esc)">&#8592; Done</button><h2>Blur</h2></div>
+          <p class="hint">Drag the box on the picture to put it over what you want hidden, and drag its corner to size it. Move the playhead inside the blur to see it.</p>
+          <div class="export-pair">
+            <label>Starts at (s) <input id="edit-blur-start" type="number" min="0" step="0.1"></label>
+            <label>Shown for (s) <input id="edit-blur-length" type="number" min="0.2" step="0.5"></label>
+          </div>
+          <div class="export-pair">
+            <label>Shape <select id="edit-blur-shape"><option value="oval">Oval</option><option value="box">Box</option></select></label>
+            <span></span>
+          </div>
+          <label class="edit-slider">Strength <span id="edit-blur-strength-value"></span><input id="edit-blur-strength" type="range" min="3" max="40" step="1"></label>
+          <div class="export-pair">
+            <label class="edit-slider">Width <span id="edit-blur-w-value"></span><input id="edit-blur-w" type="range" min="2" max="100" step="1"></label>
+            <label class="edit-slider">Height <span id="edit-blur-h-value"></span><input id="edit-blur-h" type="range" min="2" max="100" step="1"></label>
+          </div>
+          <h3>Following something that moves</h3>
+          <label class="check"><input id="edit-blur-follow" type="checkbox"> Follow: each drag sets where it is at the playhead</label>
+          <p class="hint">Tick Follow, then step through the video and drag the box back over the face or plate each time it drifts. The blur glides in straight lines between the places you set.</p>
+          <p id="edit-blur-points" class="hint"></p>
+          <div class="button-row">
+            <button id="edit-blur-still">Keep it still here</button>
+            <button id="edit-blur-remove">Remove blur</button>
+          </div>
+        </div>
         <div id="edit-title-panel" hidden>
           <div class="edit-panel-head"><button class="edit-done" title="Back to sound and shortcuts (Esc)">&#8592; Done</button><h2>Title</h2></div>
           <div class="button-row">
@@ -310,6 +338,7 @@
             <li><b>Space</b> play or pause</li>
             <li><b>S</b> split at the playhead</li>
             <li><b>T</b> add a title at the playhead</li>
+            <li><b>B</b> add a blur at the playhead</li>
             <li><b>Ctrl+C</b> and <b>Ctrl+V</b> copy a title and paste it at the playhead; <b>Ctrl+D</b> duplicates it</li>
             <li><b>Esc</b> back to this panel</li>
             <li><b>R</b> record a voiceover from the playhead</li>
@@ -335,6 +364,7 @@
           <div id="edit-lanes" class="edit-lanes">
             <div id="edit-ruler" class="edit-ruler" title="Drag left or right to zoom. Click to move the playhead."></div>
             <div id="edit-title-lane" class="edit-lane titles"><span id="edit-title-hint" class="lane-hint">Titles: press Add title or T</span></div>
+            <div id="edit-blur-lane" class="edit-lane blurs"><span id="edit-blur-hint" class="lane-hint">Blurs: press Add blur or B</span></div>
             <div id="edit-video-lane" class="edit-lane video"><span id="edit-video-hint" class="lane-hint">Drag clips here</span></div>
             <div id="edit-music-lane" class="edit-lane music"><span id="edit-music-hint" class="lane-hint">Drop music here</span></div>
             <div id="edit-voice-lane" class="edit-lane voice"><span id="edit-voice-hint" class="lane-hint">Voiceovers: press Record voice or R</span></div>

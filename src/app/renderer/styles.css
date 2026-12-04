@@ -599,7 +599,17 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 .edit-cut.selected { outline: 2px solid var(--accent); }
 .edit-title { position: absolute; top: 3px; bottom: 3px; display: flex; align-items: center; padding: 0 8px; border-radius: 6px; background: linear-gradient(180deg, #4b3a6e, #34284f); border: 1px solid var(--title-accent, #b48cff); overflow: hidden; cursor: grab; }
 .edit-title.selected { outline: 2px solid var(--accent); outline-offset: -1px; z-index: 1; }
-#edit-titles { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+#edit-titles, #edit-dials, #edit-blurs { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+#edit-titles { z-index: 3; }
+#edit-dials { z-index: 1; }
+#edit-blurs { z-index: 2; touch-action: none; }
+.edit-blur-box { position: absolute; pointer-events: auto; cursor: move; }
+.edit-blur-box.oval { border-radius: 50%; }
+.edit-blur-box.selected { outline: 2px dashed rgba(255, 209, 102, 0.95); outline-offset: 2px; }
+.edit-blur-size { position: absolute; right: -7px; bottom: -7px; width: 14px; height: 14px; border-radius: 3px; background: #ffd166; border: 2px solid #0d111b; cursor: nwse-resize; }
+.edit-lane.blurs { height: 26px; margin-top: 4px; }
+.edit-blur { position: absolute; top: 3px; bottom: 3px; display: flex; align-items: center; padding: 0 8px; border-radius: 6px; background: repeating-linear-gradient(135deg, #3d4656 0 6px, #333b49 6px 12px); border: 1px solid rgba(255, 209, 102, 0.7); overflow: hidden; cursor: grab; font-size: 12px; }
+.edit-blur.selected { outline: 2px solid var(--accent); outline-offset: -1px; z-index: 1; }
 .edit-inspector textarea { width: 100%; resize: vertical; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
 .edit-inspector input[type="text"] { width: 100%; }
 .edit-inspector h3 { margin: 6px 0 0; font-size: 13px; }

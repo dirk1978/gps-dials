@@ -5,6 +5,7 @@
  */
 
 import { DEFAULT_TITLE_S, MIN_TITLE_S, TITLE_TEMPLATES, normaliseStyle, type TitleItem, type TitleStyle } from './titles.ts';
+import { DEFAULT_BLUR_S, DEFAULT_STRENGTH, MIN_BLUR_S, normaliseBlur, tidyBlur, type BlurItem } from './blur.ts';
 
 /** How one piece gives way to the next. The names are ffmpeg's, which draws them in the export. */
 export type TransitionKind = 'fade' | 'fadeblack' | 'fadewhite' | 'wipeleft' | 'wiperight' | 'slideleft' | 'slideup' | 'circleopen';
@@ -194,9 +195,11 @@ export interface Timeline {
   titles: TitleItem[];
   /** The clips' own sound, 0 to 1. */
   clipVolume: number;
+  /** Blurred boxes over the picture, on their own track. */
+  blurs: BlurItem[];
 }
 
-export const EMPTY_TIMELINE: Timeline = { pieces: [], music: [], voice: [], duck: 0.7, titles: [], clipVolume: 1 };
+export const EMPTY_TIMELINE: Timeline = { pieces: [], music: [], voice: [], duck: 0.7, titles: [], clipVolume: 1, blurs: [] };
 export const MIN_PIECE_S = 0.2;
 export const DEFAULT_FADE_S = 2;
 export const DEFAULT_TRANSITION_S = 1;
@@ -330,7 +333,7 @@ export function splitAt(t: Timeline, time: number): Timeline {
 }
 
 export function removeItem(t: Timeline, id: string): Timeline {
-  return { ...t, pieces: t.pieces.filter(p => p.id !== id), music: t.music.filter(m => m.id !== id), voice: t.voice.filter(m => m.id !== id), titles: t.titles.filter(m => m.id !== id) };
+  return { ...t, pieces: t.pieces.filter(p => p.id !== id), music: t.music.filter(m => m.id !== id), voice: t.voice.filter(m => m.id !== id), titles: t.titles.filter(m => m.id !== id), blurs: (t.blurs ?? []).filter(b => b.id !== id) };
 }
 
 /** Moves a piece so it ends up at `to` in the list as it is after the piece is taken out. */
@@ -445,6 +448,31 @@ export function trimTitle(t: Timeline, id: string, edge: 'from' | 'to', timeline
   };
 }
 
+/** A blur in the middle of the frame, about the size of a face close up. */
+export function addBlur(t: Timeline, start: number): Timeline {
+  const item = tidyBlur({ id: newId('b'), start, length: DEFAULT_BLUR_S, w: 0.14, h: 0.24, shape: 'oval', strength: DEFAULT_STRENGTH, points: [{ at: 0, x: 0.5, y: 0.45 }] });
+  return { ...t, blurs: [...(t.blurs ?? []), item] };
+}
+
+export function changeBlur(t: Timeline, id: string, change: Partial<Omit<BlurItem, 'id'>>): Timeline {
+  return { ...t, blurs: (t.blurs ?? []).map(b => (b.id === id ? tidyBlur({ ...b, ...change }) : b)) };
+}
+
+/** Moves one end of a blur. Moving the start keeps its end, and keeps each position at the same moment of the video. */
+export function trimBlur(t: Timeline, id: string, edge: 'from' | 'to', timelineTime: number): Timeline {
+  return {
+    ...t,
+    blurs: (t.blurs ?? []).map(b => {
+      if (b.id !== id) return b;
+      const end = b.start + b.length;
+      if (edge === 'to') return tidyBlur({ ...b, length: timelineTime - b.start });
+      const start = clamp(timelineTime, 0, end - MIN_BLUR_S);
+      const shift = start - b.start;
+      return tidyBlur({ ...b, start, length: end - start, points: b.points.map(p => ({ ...p, at: p.at - shift })) });
+    }),
+  };
+}
+
 function tidyTitle(m: TitleItem): TitleItem {
   return { ...m, start: Math.max(0, m.start), length: Math.max(MIN_TITLE_S, m.length) };
 }
@@ -503,5 +531,6 @@ export function normaliseTimeline(raw: unknown): Timeline {
     .map(m => tidyTitle({
       id: String(m.id || newId('t')), start: m.start, length: m.length, text: String(m.text ?? ''), subtitle: String(m.subtitle ?? ''), style: normaliseStyle(m.style),
     }));
-  return { pieces, music, voice, duck: finite(t.duck) ? clamp(t.duck, 0, 1) : EMPTY_TIMELINE.duck, titles, clipVolume: finite(t.clipVolume) ? clamp(t.clipVolume, 0, 1) : 1 };
+  const blurs = (Array.isArray(t.blurs) ? t.blurs : []).flatMap(b => normaliseBlur(b, newId('b')) ?? []);
+  return { pieces, music, voice, duck: finite(t.duck) ? clamp(t.duck, 0, 1) : EMPTY_TIMELINE.duck, titles, clipVolume: finite(t.clipVolume) ? clamp(t.clipVolume, 0, 1) : 1, blurs };
 }

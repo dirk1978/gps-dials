@@ -12,6 +12,7 @@ import { drawFrame, type Ctx } from './draw.ts';
 import { DEFAULT_UPDATE_HZ, clipGeometry, overlayFrame, registerFonts } from './export.ts';
 import type { Template } from './template.ts';
 import { framingFilter, pictureChain, type Size, type VideoSettings } from './video-settings.ts';
+import { blurFilters, type BlurItem } from '../edit/blur.ts';
 
 const AUDIO_ARGS = ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2'];
 const SAME_SOUND = 'aresample=48000,aformat=channel_layouts=stereo';
@@ -44,6 +45,8 @@ export interface VideoJob extends Source {
   encoderArgs: string[];
   outPath: string;
   mapToken?: string;
+  /** Blurs showing during this stretch, with their start in its own time. */
+  blurs?: BlurItem[];
   /** Titles showing during this stretch: where each starts in it, how far into the title that is, and for how long. */
   titles?: { item: TitleItem; offset: number; into: number; length: number }[];
   /**
@@ -128,6 +131,12 @@ export async function renderVideo(job: VideoJob, onProgress: (fraction: number) 
   if (job.transition) {
     chains.push(`[outgoing][incoming]xfade=transition=${job.transition.kind}:duration=${duration}:offset=0,format=yuv420p[mixed]`);
     shown = '[mixed]';
+  }
+
+  // Blurs go over the picture and dials, and under the titles.
+  if (job.blurs?.length) {
+    chains.push(...blurFilters(job.blurs, size.width, size.height, shown, '[blurred]'));
+    shown = '[blurred]';
   }
 
   // Each title is drawn only over the part of the frame it moves through, at the full frame rate, so its motion is smooth.
