@@ -510,7 +510,7 @@ dialog input {
 body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr; }
 .edit {
   display: grid;
-  grid-template-columns: 250px 1fr 280px;
+  grid-template-columns: 250px 1fr clamp(330px, 23vw, 440px);
   grid-template-rows: minmax(0, 1fr) auto;
   gap: 10px;
   min-height: 0;
@@ -560,6 +560,14 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 .edit-inspector [hidden] { display: none !important; }
 .edit-inspector > div { display: flex; flex-direction: column; gap: 8px; }
 .edit-slider span { color: var(--text); }
+.edit-panel-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; margin: 0 -14px; padding: 0 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.edit-panel-head h2 { flex: 1; }
+.edit-done { padding: 4px 10px; }
+.edit-group { border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; }
+.edit-group[open] { padding-bottom: 10px; }
+.edit-group > summary { cursor: pointer; padding: 8px 0; font-weight: 600; color: var(--text); }
+.edit-group[open] > summary { margin-bottom: -4px; }
+.edit-group > *:not(summary) { margin-top: 8px; }
 .edit-name { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .edit-keys { padding-left: 16px; margin: 0; }
 .edit-keys li { margin-bottom: 3px; }

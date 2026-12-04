@@ -1,5 +1,5 @@
 import {
-  DEFAULT_TRANSITION_S, EMPTY_TIMELINE, TRANSITIONS, addMusic, addPieces, addTitle, addVoice, duckGain, blendAt, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
+  DEFAULT_TRANSITION_S, EMPTY_TIMELINE, TRANSITIONS, addMusic, addPieces, addTitle, addVoice, pasteTitle, duckGain, blendAt, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
   MAX_ZOOM, WHOLE_FRAME, pieceLength, pieceStarts, removeItem, setFraming, setTransition, splitAt, transitionLength, trimMusic, trimPiece, trimTitle, viewAt,
   type Framing, type View,
   type MusicItem, type Piece, type Timeline, type TransitionKind,
@@ -440,6 +440,46 @@ export function createEditView(host: EditHost) {
     for (const title of timeline.titles) {
       drawTitle(ctx as unknown as TitleCtx, title, width, height, time - title.start, logoFor(title.style.logo) as unknown as Picture | null);
     }
+  }
+
+  /** The copied title, kept while the app is open, so it can be pasted into any project. */
+  let copiedTitle: TitleItem | null = null;
+
+  function copyTitle(): boolean {
+    const title = timeline.titles.find(t => t.id === selected);
+    if (!title) return false;
+    copiedTitle = structuredClone(title);
+    $<HTMLButtonElement>('edit-paste-title').disabled = false;
+    host.status(`Copied the title "${title.text.split('\n')[0]}". Move the playhead and press Ctrl+V to paste it.`);
+    return true;
+  }
+
+  function pasteTitleAt(at: number): boolean {
+    if (!copiedTitle) return false;
+    if (timeline.pieces.length === 0) {
+      host.status('Add clips to the timeline first, then titles over them.');
+      return true;
+    }
+    const next = pasteTitle(timeline, copiedTitle, Math.min(at, Math.max(0, duration(timeline) - 1)));
+    selected = next.titles.at(-1)!.id;
+    commit(next);
+    host.status('Pasted the title at the playhead.');
+    return true;
+  }
+
+  function duplicateTitle(): boolean {
+    const title = timeline.titles.find(t => t.id === selected);
+    if (!title) return false;
+    const next = pasteTitle(timeline, title, title.start + title.length);
+    selected = next.titles.at(-1)!.id;
+    commit(next);
+    return true;
+  }
+
+  /** Back to the sound settings and shortcuts. */
+  function deselect(): void {
+    selected = null;
+    render();
   }
 
   function addTitleHere(): void {
@@ -1014,6 +1054,8 @@ export function createEditView(host: EditHost) {
     }));
   }
 
+  let inspected: string | null = null;
+
   function renderInspector(): void {
     const piece = timeline.pieces.find(p => p.id === selected);
     const voice = timeline.voice.find(m => m.id === selected);
@@ -1029,7 +1071,14 @@ export function createEditView(host: EditHost) {
     $('edit-music-panel').hidden = !music;
     $('edit-title-panel').hidden = !title;
     $('edit-cut-panel').hidden = cutIndex < 1;
-    $('edit-nothing').hidden = Boolean(piece || music || title || cutIndex >= 1);
+    const anything = Boolean(piece || music || title || cutIndex >= 1);
+    $('edit-nothing').hidden = anything;
+    $('edit-sound-panel').hidden = anything;
+    // Something newly picked starts at the top of its own panel.
+    if (selected !== inspected) {
+      inspected = selected;
+      $('edit-inspector').scrollTop = 0;
+    }
     if (cutIndex >= 1) renderCutPanel(cutIndex);
     if (title) renderTitlePanel(title);
     if (piece) {
@@ -1374,6 +1423,10 @@ export function createEditView(host: EditHost) {
   $('edit-play').addEventListener('click', () => { if (playing) pause(); else void play(); });
   $('edit-back').addEventListener('click', () => frameStep(-1));
   $('edit-start').addEventListener('click', () => seek(0));
+  for (const done of document.querySelectorAll('#edit-inspector .edit-done')) done.addEventListener('click', deselect);
+  $('edit-title-copy').addEventListener('click', copyTitle);
+  $('edit-title-duplicate').addEventListener('click', duplicateTitle);
+  $('edit-paste-title').addEventListener('click', () => pasteTitleAt(time));
   $('edit-forward').addEventListener('click', () => frameStep(1));
   $('edit-split').addEventListener('click', split);
   $('edit-delete').addEventListener('click', removeSelected);
@@ -1618,6 +1671,9 @@ export function createEditView(host: EditHost) {
       const focused = event.target as HTMLElement;
       if ((focused instanceof HTMLButtonElement || focused instanceof HTMLInputElement) && [' ', 'arrowleft', 'arrowright', 'home', 'end'].includes(key)) focused.blur();
       if (event.ctrlKey || event.metaKey) {
+        if (key === 'c') return copyTitle();
+        if (key === 'v') return pasteTitleAt(time);
+        if (key === 'd') return duplicateTitle();
         if (key === 'z' && !event.shiftKey) undo();
         else if (key === 'y' || (key === 'z' && event.shiftKey)) redo();
         else return false;
@@ -1632,6 +1688,7 @@ export function createEditView(host: EditHost) {
       else if (key === 'delete' || key === 'backspace') removeSelected();
       else if (key === ',' || key === 'arrowleft') frameStep(event.shiftKey ? -10 : -1);
       else if (key === '.' || key === 'arrowright') frameStep(event.shiftKey ? 10 : 1);
+      else if (key === 'escape' && selected) deselect();
       else if (key === 'home') seek(0);
       else if (key === 'end') seek(duration(timeline));
       else if (key === '=' || key === '+') setZoom(pps * 1.5);

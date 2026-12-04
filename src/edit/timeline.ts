@@ -341,6 +341,12 @@ export function addTitle(t: Timeline, start: number, style: TitleStyle = TITLE_T
   return { ...t, titles: [...t.titles, item] };
 }
 
+/** Puts a copy of a title at `start`, with its own id, words, timing and look. */
+export function pasteTitle(t: Timeline, copy: TitleItem, start: number): Timeline {
+  const item: TitleItem = { ...copy, id: newId('t'), start: Math.max(0, start), style: { ...copy.style } };
+  return { ...t, titles: [...t.titles, item] };
+}
+
 export function changeTitle(t: Timeline, id: string, change: Partial<Omit<TitleItem, 'id'>>): Timeline {
   return { ...t, titles: t.titles.map(m => (m.id === id ? tidyTitle({ ...m, ...change, style: { ...m.style, ...change.style } }) : m)) };
 }

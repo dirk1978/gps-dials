@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { audibleMusic, duckExpression, mixArgs } from './mix.ts';
 import {
   EMPTY_TIMELINE, MIN_PIECE_S, addMusic, addPieces, changeMusic, duration, locate, movePiece, musicGain, normaliseTimeline,
-  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, blendAt, sections, setTransition, transitionLength, addVoice, duckGain, DUCK_RAMP_S, setFraming, viewAt, endFade,
+  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, pasteTitle, blendAt, sections, setTransition, transitionLength, addVoice, duckGain, DUCK_RAMP_S, setFraming, viewAt, endFade,
 } from './timeline.ts';
 
 const three = (): Timeline => addPieces(EMPTY_TIMELINE, [
@@ -11,6 +11,20 @@ const three = (): Timeline => addPieces(EMPTY_TIMELINE, [
   { path: 'b.mp4', from: 5, to: 8 },
   { path: 'c.mp4', from: 2, to: 4 },
 ]);
+
+test('a pasted title is a separate copy at the new time', () => {
+  let t = addTitle({ ...EMPTY_TIMELINE }, 5);
+  t = changeTitle(t, t.titles[0].id, { text: 'Canal', subtitle: 'Locks', length: 6 });
+  const copy = t.titles[0];
+  t = pasteTitle(t, copy, 20);
+  assert.equal(t.titles.length, 2);
+  const pasted = t.titles[1];
+  assert.notEqual(pasted.id, copy.id);
+  assert.deepEqual([pasted.start, pasted.length, pasted.text, pasted.subtitle], [20, 6, 'Canal', 'Locks']);
+  assert.notEqual(pasted.style, copy.style, 'changing the copy\'s look leaves the first alone');
+  assert.deepEqual(pasted.style, copy.style);
+  assert.equal(pasteTitle(t, copy, -3).titles[2].start, 0);
+});
 
 test('pieces play back to back', () => {
   const t = three();
