@@ -75,6 +75,7 @@ declare global {
   interface Window {
     gpsDials: CompareApi & {
       pickFile(kind: 'clip' | 'track' | 'audio'): Promise<string | null>;
+      pickFiles(kind: 'clip' | 'track' | 'audio'): Promise<string[]>;
       loadAudio(path: string): Promise<{ path: string; name: string; duration: number; url: string }>;
       saveRecording(audio: ArrayBuffer, near: string | null): Promise<string>;
       titleStyles(): Promise<TitleStyle[]>;
@@ -617,7 +618,7 @@ const editView = createEditView({
     return { url: loaded.url, fps: loaded.fps, duration: loaded.duration, rotation: (loaded.fileRotation + auto + turn) % 360 };
   },
   loadAudio: path => api.loadAudio(path),
-  pickAudio: () => api.pickFile('audio'),
+  pickAudio: () => api.pickFiles('audio'),
   pathForFile: file => api.pathForFile(file),
   onProxyProgress: listener => api.onProxyProgress(listener),
   edited: markDirty,

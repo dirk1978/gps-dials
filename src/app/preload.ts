@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 contextBridge.exposeInMainWorld('gpsDials', {
   pickFile: (kind: 'clip' | 'track' | 'audio') => ipcRenderer.invoke('pick-file', kind),
+  pickFiles: (kind: 'clip' | 'track' | 'audio') => ipcRenderer.invoke('pick-files', kind),
   pickFolder: () => ipcRenderer.invoke('pick-folder'),
   scanFolder: (dir: string) => ipcRenderer.invoke('scan-folder', dir),
   loadTrack: (path: string) => ipcRenderer.invoke('load-track', path),

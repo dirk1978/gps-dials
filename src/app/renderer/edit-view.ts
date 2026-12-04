@@ -2,7 +2,7 @@ import {
   DEFAULT_TRANSITION_S, EMPTY_TIMELINE, TRANSITIONS, addMusic, addPieces, addTitle, addVoice, pasteTitle, addBlur, changeBlur, trimBlur, pieceFades, fadeGain, volumeAt, setPieceFades, setVolumePoints, type VolumePoint, duckGain, blendAt, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
   MAX_ZOOM, WHOLE_FRAME, pieceLength, pieceStarts, removeItem, setFraming, setTransition, splitAt, transitionLength, trimMusic, trimPiece, trimTitle, viewAt,
   type Framing, type View, addCaption, changeCaption, trimCaption, setCaptions, setCaptionStyle, newId,
-  type MusicItem, type Piece, type Timeline, type TransitionKind,
+  type MusicItem, type Piece, type Timeline, type TransitionKind, addToBin, removeFromBin, type BinTrack,
 } from '../../edit/timeline.ts';
 import { blurAt, placeBlur, type BlurItem } from '../../edit/blur.ts';
 import { creditFor, creditLine, licenceLabel, type Credit, type LibraryKind, type LibraryLength, type LibrarySearch, type LibrarySource, type LibrarySpeed, type LibraryVocals, type LibraryTrack } from '../../edit/music-library.ts';
@@ -36,7 +36,8 @@ export interface EditHost {
   clips(): BinClip[];
   preview(path: string): Promise<PreviewClip>;
   loadAudio(path: string): Promise<AudioFile>;
-  pickAudio(): Promise<string | null>;
+  /** Music files to add, several at once if wanted. */
+  pickAudio(): Promise<string[]>;
   pathForFile(file: File): string;
   onProxyProgress(listener: (fraction: number, clip: string) => void): void;
   edited(): void;
@@ -69,6 +70,7 @@ export interface EditHost {
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const CLIP_TYPE = 'application/x-gpsdials-clip';
+const MUSIC_TYPE = 'application/x-gpsdials-music';
 const AUDIO_FILE = /\.(mp3|m4a|aac|wav|flac|ogg|opus)$/i;
 const DRAG_START_PX = 4;
 /** Pixels of dragging along the ruler that double or halve the zoom. */
@@ -724,6 +726,83 @@ export function createEditView(host: EditHost) {
     previewing = null;
   }
 
+  /** Redraws whichever lists show previews, after one starts or stops. */
+  function renderPreviews(): void {
+    renderLibrary();
+    renderMusicBin();
+  }
+
+  let seeking = false;
+
+  /** The playing preview's position, to drag along to hear any part of it. */
+  function previewBar(length: number): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'edit-preview-seek';
+    const bar = document.createElement('input');
+    bar.type = 'range';
+    bar.min = '0';
+    bar.step = '0.1';
+    bar.title = 'Drag to listen further in';
+    const label = document.createElement('span');
+    label.className = 'edit-preview-time';
+    const show = () => {
+      const total = Number.isFinite(libraryPlayer.duration) && libraryPlayer.duration > 0 ? libraryPlayer.duration : length;
+      bar.max = String(total || 1);
+      if (!seeking) bar.value = String(libraryPlayer.currentTime);
+      label.textContent = `${host.clock(Number(bar.value))} / ${host.clock(total)}`;
+    };
+    bar.addEventListener('pointerdown', event => event.stopPropagation());
+    bar.addEventListener('dragstart', event => event.preventDefault());
+    bar.addEventListener('input', () => {
+      seeking = true;
+      show();
+    });
+    bar.addEventListener('change', () => {
+      libraryPlayer.currentTime = Number(bar.value);
+      seeking = false;
+      show();
+    });
+    row.append(bar, label);
+    showPreviewTime = show;
+    show();
+    return row;
+  }
+
+  let showPreviewTime: (() => void) | null = null;
+  libraryPlayer.addEventListener('timeupdate', () => showPreviewTime?.());
+  libraryPlayer.addEventListener('loadedmetadata', () => showPreviewTime?.());
+
+  /** Listens to a track in the music bin, from its own file. */
+  async function toggleFilePreview(track: BinTrack): Promise<void> {
+    const id = `file:${track.path}`;
+    if (previewing === id) {
+      stopPreview();
+      renderPreviews();
+      return;
+    }
+    pause();
+    let url = audioUrls.get(track.path);
+    try {
+      if (!url) {
+        url = (await host.loadAudio(track.path)).url;
+        audioUrls.set(track.path, url);
+      }
+    } catch (error) {
+      host.status((error as Error).message ?? String(error));
+      return;
+    }
+    previewing = id;
+    libraryPlayer.src = url;
+    libraryPlayer.volume = 0.8;
+    renderPreviews();
+    libraryPlayer.play().catch(() => {
+      if (previewing !== id) return;
+      previewing = null;
+      renderPreviews();
+      host.status(`"${track.name}" won't play. Has the file moved?`);
+    });
+  }
+
   async function searchLibrary(more = false): Promise<void> {
     const query = $<HTMLInputElement>('edit-library-query').value.trim();
     const source = $<HTMLSelectElement>('edit-library-source').value as LibrarySource;
@@ -764,7 +843,7 @@ export function createEditView(host: EditHost) {
       return;
     }
     status.textContent = library.tracks.length
-      ? `${library.count > library.tracks.length ? `Showing ${library.tracks.length} of about ${library.count.toLocaleString()}` : `${library.tracks.length} found`}. Press play to listen, then Add to put it at the playhead.`
+      ? `${library.count > library.tracks.length ? `Showing ${library.tracks.length} of about ${library.count.toLocaleString()}` : `${library.tracks.length} found`}. Press play to listen, and drag the bar to hear further in. Add keeps it in the music bin on the left.`
       : 'Nothing found. Try other words, or fewer filters.';
     list.replaceChildren(...library.tracks.map(libraryItem));
     $('edit-library-more').hidden = library.search.page >= library.pages;
@@ -803,17 +882,26 @@ export function createEditView(host: EditHost) {
     tags.textContent = track.tags.join(', ');
     info.append(title, meta, tags);
     const add = document.createElement('button');
-    add.textContent = 'Add';
-    add.title = 'Download it and put it on the music track at the playhead';
+    const kept = inBin(track);
+    add.textContent = kept ? 'In bin' : 'Add';
+    add.disabled = kept;
+    add.title = kept ? 'It\'s in the music bin on the left, ready to drag onto the music track' : 'Download it into the music bin, ready to drag onto the music track';
     add.addEventListener('click', () => void addFromLibrary(track, add));
     item.append(play, info, add);
+    if (previewing === track.id) item.append(previewBar(track.duration));
     return item;
+  }
+
+  /** Whether a found track is already downloaded into the bin. */
+  function inBin(track: LibraryTrack): boolean {
+    const source = creditFor(track).source;
+    return (timeline.bin ?? []).some(b => b.credit?.source === source);
   }
 
   async function togglePreview(track: LibraryTrack): Promise<void> {
     if (previewing === track.id) {
       stopPreview();
-      renderLibrary();
+      renderPreviews();
       return;
     }
     pause();
@@ -822,28 +910,27 @@ export function createEditView(host: EditHost) {
     previewing = track.id;
     libraryPlayer.src = url;
     libraryPlayer.volume = 0.8;
-    renderLibrary();
+    renderPreviews();
     libraryPlayer.play().catch(() => {
       if (previewing !== track.id) return;
       previewing = null;
-      renderLibrary();
+      renderPreviews();
       host.status(`"${track.title}" won't play right now. Try another, or try again in a moment.`);
     });
   }
 
+  /** Downloads a found track into the music bin, leaving the search open to keep looking. */
   async function addFromLibrary(track: LibraryTrack, button: HTMLButtonElement): Promise<void> {
-    if (timeline.pieces.length === 0) {
-      host.status('Add clips to the timeline first, then music under them.');
-      return;
-    }
+    const near = timeline.pieces[0]?.path ?? host.clips()[0]?.path ?? null;
     button.disabled = true;
     button.textContent = 'Adding…';
     try {
-      const path = await host.libraryDownload(track.id, timeline.pieces[0].path);
-      stopPreview();
-      browsing = false;
-      await addMusicFile(path, Math.min(time, Math.max(0, duration(timeline) - 1)), creditFor(track));
-      host.status(`Added "${track.title}" by ${track.creator}${track.license === 'by' ? '. Its credit is saved beside the video when you export' : ''}.`);
+      const path = await host.libraryDownload(track.id, near);
+      const file = await host.loadAudio(path);
+      audioUrls.set(path, file.url);
+      commit(addToBin(timeline, [{ path, name: file.name, duration: file.duration, credit: creditFor(track) }]));
+      renderLibrary();
+      host.status(`"${track.title}" by ${track.creator} is in the music bin. Drag it onto the music track${track.license === 'by' ? '. Its credit is saved beside the video when you export' : ''}.`);
     } catch (error) {
       host.status(String((error as Error).message ?? error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
       button.disabled = false;
@@ -1052,6 +1139,10 @@ export function createEditView(host: EditHost) {
 
   async function play(): Promise<void> {
     if (playing || timeline.pieces.length === 0) return;
+    if (previewing) {
+      stopPreview();
+      renderPreviews();
+    }
     if (time >= duration(timeline) - 0.05) time = 0;
     const blend = blendAt(timeline, time);
     const at = blend ? blend.from : locate(timeline, time)!;
@@ -1254,7 +1345,7 @@ export function createEditView(host: EditHost) {
     try {
       const file = await host.loadAudio(path);
       audioUrls.set(path, file.url);
-      const next = addMusic(timeline, { ...file, credit }, at);
+      const next = addMusic(addToBin(timeline, [{ path, name: file.name, duration: file.duration, ...(credit ? { credit } : {}) }]), { ...file, credit }, at);
       selected = next.music.at(-1)!.id;
       commit(next);
       host.status(`Added ${file.name}. Drag it to move it, or its ends to trim it.`);
@@ -1666,6 +1757,98 @@ export function createEditView(host: EditHost) {
       });
       return item;
     }));
+    renderMusicBin();
+  }
+
+  /** Music waiting to go on the music track, to drag where it's wanted. */
+  function renderMusicBin(): void {
+    if (!visible) return;
+    const bin = timeline.bin ?? [];
+    const used = new Map<string, number>();
+    for (const m of timeline.music) used.set(m.path, (used.get(m.path) ?? 0) + 1);
+    $('edit-music-bin-count').textContent = bin.length ? `Music (${bin.length})` : 'Music';
+    // Once there's music here, each track's tooltip says what to do, which leaves room for the clips.
+    $('edit-music-bin-hint').hidden = bin.length > 0;
+    $('edit-music-bin-hint').textContent = 'Music you add, or download from Free music, waits here. Drag it onto the music track, or double-click to put it at the playhead.';
+    $('edit-music-bin').replaceChildren(...bin.map(track => {
+      const item = document.createElement('li');
+      const id = `file:${track.path}`;
+      item.draggable = true;
+      item.tabIndex = 0;
+      item.classList.toggle('playing', previewing === id);
+      item.title = `${track.name}${track.credit ? `\nby ${track.credit.creator}` : ''}\nDrag onto the music track, or double-click to put it at the playhead.`;
+      const play = document.createElement('button');
+      play.className = 'edit-library-play';
+      play.textContent = previewing === id ? '❚❚' : '▶';
+      play.title = previewing === id ? 'Stop listening' : 'Listen';
+      play.addEventListener('click', event => {
+        event.stopPropagation();
+        void toggleFilePreview(track);
+      });
+      play.addEventListener('dblclick', event => event.stopPropagation());
+      const name = document.createElement('span');
+      name.className = 'bin-music-name';
+      name.textContent = track.name;
+      const length = document.createElement('span');
+      length.className = 'bin-length';
+      length.textContent = host.clock(track.duration);
+      const remove = document.createElement('button');
+      remove.className = 'bin-remove';
+      remove.textContent = '×';
+      remove.title = 'Take it out of the bin. It stays on the music track wherever you\'ve used it, and the file isn\'t deleted.';
+      remove.addEventListener('click', event => {
+        event.stopPropagation();
+        if (previewing === id) stopPreview();
+        commit(removeFromBin(timeline, track.path));
+      });
+      remove.addEventListener('dblclick', event => event.stopPropagation());
+      item.append(play, name, length, remove);
+      const notes = [track.credit?.required ? 'Credit needed' : '', used.has(track.path) ? (used.get(track.path) === 1 ? 'Used' : `Used ${used.get(track.path)}x`) : ''].filter(Boolean);
+      if (notes.length) {
+        const note = document.createElement('span');
+        note.className = 'bin-music-notes';
+        note.textContent = notes.join(' · ');
+        item.append(note);
+      }
+      if (previewing === id) item.append(previewBar(track.duration));
+      item.addEventListener('dragstart', event => {
+        binDragging = track;
+        event.dataTransfer!.setData(MUSIC_TYPE, track.path);
+        event.dataTransfer!.effectAllowed = 'copy';
+      });
+      item.addEventListener('dragend', () => {
+        binDragging = null;
+        musicGhost.remove();
+      });
+      const place = () => void addMusicFile(track.path, Math.min(time, Math.max(0, duration(timeline) - 1)), track.credit);
+      item.addEventListener('dblclick', place);
+      item.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && event.target === item) place();
+      });
+      return item;
+    }));
+  }
+
+  let binDragging: BinTrack | null = null;
+  const musicGhost = document.createElement('div');
+  musicGhost.className = 'edit-music edit-music-ghost';
+
+  /** Music files picked or dropped, put in the bin rather than on the music track. */
+  async function collectMusic(paths: string[], credit?: Credit): Promise<void> {
+    const found: BinTrack[] = [];
+    const failed: string[] = [];
+    for (const path of paths) {
+      try {
+        const file = await host.loadAudio(path);
+        audioUrls.set(path, file.url);
+        found.push({ path, name: file.name, duration: file.duration, ...(credit ? { credit } : {}) });
+      } catch (error) {
+        failed.push((error as Error).message ?? String(error));
+      }
+    }
+    if (found.length) commit(addToBin(timeline, found));
+    if (failed.length && !found.length) host.status(failed[0]);
+    else if (found.length) host.status(`Put ${found.length === 1 ? `"${found[0].name}"` : `${found.length} tracks`} in the music bin${failed.length ? ` (${failed.length} couldn't be read)` : ''}. Drag onto the music track, or double-click to put it at the playhead.`);
   }
 
   let inspected: string | null = null;
@@ -1685,7 +1868,7 @@ export function createEditView(host: EditHost) {
     if (blur) renderBlurPanel(blur);
     if (selected) browsing = false;
     $('edit-library-panel').hidden = !browsing;
-    if (!browsing && previewing) stopPreview();
+    if (!browsing && previewing && !previewing.startsWith('file:')) stopPreview();
     const caption = timeline.captions.find(c => c.id === selected);
     $('edit-caption-panel').hidden = !caption;
     if (caption) renderCaptionPanel(caption);
@@ -2185,10 +2368,42 @@ export function createEditView(host: EditHost) {
     event.stopPropagation();
     document.body.classList.remove('dragging');
     const onMusicLane = (event.target as HTMLElement).closest('#edit-music-lane');
-    const at = onMusicLane ? timeAtX(event.clientX) : time;
+    if (!onMusicLane) {
+      void collectMusic(files);
+      return;
+    }
+    const at = timeAtX(event.clientX);
     void (async () => {
       for (const file of files) await addMusicFile(file, at);
     })();
+  });
+
+  // Music dragged from the bin, shown where it would go as it's dragged.
+  const musicLane = $('edit-music-lane');
+  musicLane.addEventListener('dragover', event => {
+    if (!event.dataTransfer?.types.includes(MUSIC_TYPE) || !binDragging) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'copy';
+    const at = Math.max(0, timeAtX(event.clientX));
+    musicGhost.style.left = `${x(at)}px`;
+    musicGhost.style.width = `${Math.max(4, x(binDragging.duration))}px`;
+    musicGhost.textContent = binDragging.name;
+    if (!musicGhost.isConnected) musicLane.append(musicGhost);
+  });
+  musicLane.addEventListener('dragleave', event => {
+    if (!musicLane.contains(event.relatedTarget as Node)) musicGhost.remove();
+  });
+  musicLane.addEventListener('drop', event => {
+    const path = event.dataTransfer?.getData(MUSIC_TYPE);
+    if (!path) return;
+    event.preventDefault();
+    event.stopPropagation();
+    document.body.classList.remove('dragging');
+    musicGhost.remove();
+    const track = (timeline.bin ?? []).find(b => b.path === path);
+    binDragging = null;
+    void addMusicFile(path, Math.max(0, timeAtX(event.clientX)), track?.credit);
   });
 
   $('edit-add-all').addEventListener('click', () => {
@@ -2221,7 +2436,7 @@ export function createEditView(host: EditHost) {
   $('edit-library-more').addEventListener('click', () => void searchLibrary(true));
   libraryPlayer.addEventListener('ended', () => {
     previewing = null;
-    renderLibrary();
+    renderPreviews();
   });
   $('edit-music-credit-copy').addEventListener('click', () => {
     const credit = timeline.music.find(m => m.id === selected)?.credit;
@@ -2229,8 +2444,8 @@ export function createEditView(host: EditHost) {
     void navigator.clipboard.writeText(creditLine(credit)).then(() => host.status('Copied the credit.'));
   });
   $('edit-add-music').addEventListener('click', async () => {
-    const path = await host.pickAudio();
-    if (path) await addMusicFile(path, time);
+    const paths = await host.pickAudio();
+    if (paths.length) await collectMusic(paths);
   });
   $('edit-play').addEventListener('click', () => { if (playing) pause(); else void play(); });
   $('edit-back').addEventListener('click', () => frameStep(-1));
@@ -2673,7 +2888,7 @@ export function createEditView(host: EditHost) {
     redraw: () => { if (visible) drawTitles(); },
     addMusic: (path: string, at = time) => addMusicFile(path, at),
     restore(saved: Timeline): void {
-      timeline = { ...saved, blurs: saved.blurs ?? [], captions: saved.captions ?? [], captionStyle: saved.captionStyle ?? DEFAULT_CAPTION_STYLE, duckSpeech: saved.duckSpeech ?? false };
+      timeline = { ...saved, blurs: saved.blurs ?? [], captions: saved.captions ?? [], captionStyle: saved.captionStyle ?? DEFAULT_CAPTION_STYLE, duckSpeech: saved.duckSpeech ?? false, bin: saved.bin ?? [] };
       past = [];
       future = [];
       selected = null;

@@ -531,7 +531,7 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 #edit-stage video.showing { opacity: 1; }
 #edit-stage .empty[hidden] { display: none; }
 
-.edit-bin-panel { display: flex; flex-direction: column; }
+.edit-bin-panel { display: flex; flex-direction: column; overflow-y: auto; }
 .edit-bin-tools { padding: 0 12px; display: flex; gap: 6px; flex-wrap: wrap; }
 .edit-bin-hint { padding: 6px 12px 0; margin: 0; }
 .edit-bin { list-style: none; margin: 8px 0 0; padding: 0 8px 10px; overflow-y: auto; flex: 1; }
@@ -552,6 +552,19 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 .bin-length { color: var(--muted); font-variant-numeric: tabular-nums; }
 .bin-name { grid-column: 1 / -1; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bin-used { grid-row: 1; grid-column: 3; justify-self: end; font-size: 11px; color: var(--good); }
+#edit-bin { min-height: 96px; }
+.edit-music-bin-head { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 10px; }
+.edit-bin.edit-music-bin { flex: 0 1 auto; max-height: 38%; min-height: 96px; }
+.edit-music-bin li { grid-template-columns: auto 1fr auto auto; align-items: center; border-left-color: rgb(79, 214, 180); padding-left: 8px; }
+.edit-music-bin li.playing { background: var(--card-hover); }
+.edit-music-bin .edit-library-play { width: 26px; height: 26px; font-size: 11px; }
+.bin-music-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bin-music-notes { grid-column: 2 / -1; font-size: 11px; color: var(--muted); }
+.bin-remove { width: 22px; height: 22px; padding: 0; line-height: 1; border-radius: 50%; color: var(--muted); }
+.edit-preview-seek { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
+.edit-preview-seek input { flex: 1; min-width: 0; }
+.edit-preview-time { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.edit-music-ghost { position: absolute; top: 4px; bottom: 4px; opacity: 0.55; pointer-events: none; display: flex; align-items: center; padding: 0 6px; overflow: hidden; white-space: nowrap; font-size: 12px; }
 
 .edit > .edit-inspector { display: flex; flex-direction: column; gap: 8px; padding: 0 14px 14px; overflow-y: auto; }
 .edit-inspector h2 { padding-left: 0; padding-right: 0; }

@@ -119,15 +119,24 @@ function registerIpc(): void {
   ipcMain.handle('get-map-token', readMapToken);
   ipcMain.handle('set-map-token', (_event, token: string) => saveMapToken(token.trim()));
 
-  ipcMain.handle('pick-file', async (_event, kind: 'clip' | 'track' | 'audio') => {
+  // Each kind of file opens where the last one of that kind was picked, so picking several in turn doesn't mean finding the folder each time.
+  const pickFiles = async (kind: 'clip' | 'track' | 'audio', many: boolean) => {
     const filters = kind === 'clip'
       ? [{ name: 'Video', extensions: ['mp4', 'mov', 'm4v', 'mkv', 'avi', 'insv'] }]
       : kind === 'audio'
         ? [{ name: 'Music', extensions: AUDIO_EXTENSIONS }]
         : [{ name: 'Track', extensions: ['fit', 'gpx', 'srt'] }];
-    const { canceled, filePaths } = await dialog.showOpenDialog(window, { properties: ['openFile'], filters });
-    return canceled ? null : filePaths[0];
-  });
+    const last = readFolders()[kind];
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      properties: many ? ['openFile', 'multiSelections'] : ['openFile'], filters,
+      ...(last && existsSync(last) ? { defaultPath: last } : {}),
+    });
+    if (canceled || filePaths.length === 0) return [];
+    rememberFolder(kind, dirname(filePaths[0]));
+    return filePaths;
+  };
+  ipcMain.handle('pick-file', async (_event, kind: 'clip' | 'track' | 'audio') => (await pickFiles(kind, false))[0] ?? null);
+  ipcMain.handle('pick-files', (_event, kind: 'clip' | 'track' | 'audio') => pickFiles(kind, true));
 
   // Music for the Edit tab, played straight from the file. Only sound files are served this way.
   ipcMain.handle('load-audio', (_event, path: string) => {
@@ -455,6 +464,26 @@ function readRecent(): string[] {
     return JSON.parse(readFileSync(recentPath(), 'utf8'));
   } catch {
     return [];
+  }
+}
+
+const foldersPath = () => join(app.getPath('userData'), 'last-folders.json');
+
+/** The folder each kind of file was last picked from. */
+function readFolders(): Record<string, string> {
+  try {
+    const saved = JSON.parse(readFileSync(foldersPath(), 'utf8'));
+    return saved && typeof saved === 'object' ? saved : {};
+  } catch {
+    return {};
+  }
+}
+
+function rememberFolder(kind: string, folder: string): void {
+  try {
+    writeFileSync(foldersPath(), JSON.stringify({ ...readFolders(), [kind]: folder }));
+  } catch {
+    // Only a convenience: the next pick starts in the usual place.
   }
 }
 

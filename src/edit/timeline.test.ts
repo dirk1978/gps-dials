@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { audibleMusic, duckExpression, mixArgs, pieceFadeFilter, pieceSoundFilter, volumeExpression } from './mix.ts';
 import {
   EMPTY_TIMELINE, MIN_PIECE_S, addMusic, addPieces, changeMusic, duration, locate, movePiece, musicGain, normaliseTimeline,
-  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, pasteTitle, addBlur, trimBlur, pieceFades, fadeGain, volumeAt, setPieceFades, setVolumePoints, blendAt, sections, setTransition, transitionLength, addVoice, duckGain, DUCK_RAMP_S, setFraming, viewAt, endFade,
+  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, pasteTitle, addBlur, trimBlur, pieceFades, fadeGain, volumeAt, setPieceFades, setVolumePoints, blendAt, sections, setTransition, transitionLength, addVoice, duckGain, DUCK_RAMP_S, setFraming, viewAt, endFade, addToBin, removeFromBin,
 } from './timeline.ts';
 
 const three = (): Timeline => addPieces(EMPTY_TIMELINE, [
@@ -338,4 +338,16 @@ test('music still playing at the end fades out with the video', () => {
   const filter = args[args.indexOf('-filter_complex') + 1];
   assert.match(filter, /afade=t=out:st=11:d=4/);
   assert.doesNotMatch(filter, /afade=t=out:st=196/);
+});
+
+test('the music bin keeps each file once, and saves with the project', () => {
+  const credit = { title: 'Song', creator: 'Band', licence: 'CC BY 4.0', licenceUrl: 'https://creativecommons.org/licenses/by/4.0/', source: 'https://example.com/song', required: true };
+  let t = addToBin(EMPTY_TIMELINE, [{ path: 'a.mp3', name: 'a', duration: 60 }, { path: 'b.mp3', name: 'b', duration: 90 }]);
+  t = addToBin(t, [{ path: 'a.mp3', name: 'a', duration: 60, credit }]);
+  assert.deepEqual(t.bin.map(b => b.path), ['a.mp3', 'b.mp3']);
+  assert.equal(t.bin[0].credit?.creator, 'Band');
+  const saved = normaliseTimeline(JSON.parse(JSON.stringify({ ...t, bin: [...t.bin, { path: 'c.mp3' }, null] })));
+  assert.deepEqual(saved.bin, t.bin);
+  assert.deepEqual(normaliseTimeline({ ...t, bin: undefined }).bin, []);
+  assert.deepEqual(removeFromBin(t, 'a.mp3').bin.map(b => b.path), ['b.mp3']);
 });

@@ -188,6 +188,14 @@ export interface MusicItem {
   credit?: Credit;
 }
 
+/** Music collected for the video, waiting to go on the music track: files added and free music downloaded. */
+export interface BinTrack {
+  path: string;
+  name: string;
+  duration: number;
+  credit?: Credit;
+}
+
 export interface Timeline {
   pieces: Piece[];
   music: MusicItem[];
@@ -206,9 +214,11 @@ export interface Timeline {
   captionStyle: CaptionStyle;
   /** Whether the music also dips while someone in the clips is talking, going by the subtitles. */
   duckSpeech: boolean;
+  /** The music bin, newest last. */
+  bin: BinTrack[];
 }
 
-export const EMPTY_TIMELINE: Timeline = { pieces: [], music: [], voice: [], duck: 0.7, titles: [], clipVolume: 1, blurs: [], captions: [], captionStyle: DEFAULT_CAPTION_STYLE, duckSpeech: false };
+export const EMPTY_TIMELINE: Timeline = { pieces: [], music: [], voice: [], duck: 0.7, titles: [], clipVolume: 1, blurs: [], captions: [], captionStyle: DEFAULT_CAPTION_STYLE, duckSpeech: false, bin: [] };
 export const MIN_PIECE_S = 0.2;
 export const DEFAULT_FADE_S = 2;
 export const DEFAULT_TRANSITION_S = 1;
@@ -375,6 +385,23 @@ export function addMusic(t: Timeline, file: { path: string; name: string; durati
     ...(file.credit ? { credit: file.credit } : {}),
   };
   return { ...t, music: [...t.music, item] };
+}
+
+/** Puts music in the bin. A file already there is kept where it is, gaining a credit if it had none. */
+export function addToBin(t: Timeline, tracks: BinTrack[]): Timeline {
+  const bin = [...(t.bin ?? [])];
+  for (const track of tracks) {
+    const at = bin.findIndex(b => b.path === track.path);
+    const kept: BinTrack = { path: track.path, name: track.name, duration: track.duration, ...(track.credit ? { credit: track.credit } : {}) };
+    if (at < 0) bin.push(kept);
+    else if (!bin[at].credit && track.credit) bin[at] = { ...bin[at], credit: track.credit };
+  }
+  return { ...t, bin };
+}
+
+/** Takes music out of the bin. Anything of it already on the music track stays. */
+export function removeFromBin(t: Timeline, path: string): Timeline {
+  return { ...t, bin: (t.bin ?? []).filter(b => b.path !== path) };
 }
 
 /** Music and voiceovers edit the same way, so these find the item on whichever track it's on. */
@@ -605,5 +632,11 @@ export function normaliseTimeline(raw: unknown): Timeline {
   return {
     pieces, music, voice, duck: finite(t.duck) ? clamp(t.duck, 0, 1) : EMPTY_TIMELINE.duck, titles, clipVolume: finite(t.clipVolume) ? clamp(t.clipVolume, 0, 1) : 1, blurs,
     captions, captionStyle: tidyCaptionStyle(t.captionStyle), duckSpeech: t.duckSpeech === true,
+    bin: (Array.isArray(t.bin) ? t.bin as Partial<BinTrack>[] : [])
+      .filter(b => b && typeof b.path === 'string' && finite(b.duration) && b.duration > 0)
+      .map(b => ({
+        path: b.path!, name: String(b.name ?? b.path!.split(/[\\/]/).pop()), duration: b.duration!,
+        ...(normaliseCredit(b.credit) ? { credit: normaliseCredit(b.credit) } : {}),
+      })),
   };
 }
