@@ -9,10 +9,11 @@ import { createCompareView, type CompareApi, type SourceItem } from './compare-v
 import { createEditor } from './editor.ts';
 import { createEditView, type EditHost } from './edit-view.ts';
 import { createExportView, type Cut, type VideoPlan } from './export-view.ts';
-import { EMPTY_TIMELINE, duration, pieceFades, sections, type Timeline } from '../../edit/timeline.ts';
+import { EMPTY_TIMELINE, duration, musicCredits, pieceFades, sections, type Timeline } from '../../edit/timeline.ts';
 import { pieceFadeFilter, pieceSoundFilter } from '../../edit/mix.ts';
 import { blursDuring } from '../../edit/blur.ts';
 import { captionsDuring, speechSpans } from '../../edit/captions.ts';
+import { creditsText, type LibrarySearch, type LibraryTrack } from '../../edit/music-library.ts';
 import { titlesDuring, type TitleStyle } from '../../edit/titles.ts';
 import type { ClipSensors } from '../../devices/types.ts';
 import { allDials } from '../../activities/showcase.ts';
@@ -118,6 +119,10 @@ declare global {
       speechModels(): ReturnType<EditHost['speechModels']>;
       findSpeech(clips: string[], options: { model: string; language: string }): ReturnType<EditHost['findSpeech']>;
       cancelSpeech(): Promise<void>;
+      librarySearch(search: LibrarySearch): Promise<{ tracks: LibraryTrack[]; pages: number; count: number }>;
+      libraryPreview(id: string): Promise<string | null>;
+      libraryDownload(id: string, near: string | null): Promise<string>;
+      saveCredits(video: string, text: string): Promise<string | null>;
       onSpeechProgress(listener: Parameters<EditHost['onSpeechProgress']>[0]): void;
       videoPlan(item: VideoItem, settings: VideoSettings): Promise<VideoPlan>;
       pickVideoSave(name: string): Promise<string | null>;
@@ -637,6 +642,9 @@ const editView = createEditView({
   speechModels: () => api.speechModels(),
   findSpeech: (clips, options) => api.findSpeech(clips, options),
   cancelSpeech: () => api.cancelSpeech(),
+  librarySearch: search => api.librarySearch(search),
+  libraryPreview: id => api.libraryPreview(id),
+  libraryDownload: (id, near) => api.libraryDownload(id, near),
   onSpeechProgress: listener => api.onSpeechProgress(listener),
 });
 
@@ -839,7 +847,12 @@ async function runVideoExport(items: VideoItem[], settings: VideoSettings, chose
     const blank = result.missingTiles ? ` ${result.missingTiles} map images couldn't load, so parts of a map are blank.` : '';
     if (result.cancelled) setStatus('Export cancelled. Unfinished files were removed.');
     else if (result.failed) setStatus(`Export failed${reason ? `: ${reason}` : ''}`);
-    else setStatus(`Exported in ${minutes} min to ${result.outPath}.${blank}`);
+    else {
+      // Music from the library comes with its credits, saved beside the video for its description.
+      const credits = edit.pieces.length ? creditsText(musicCredits(edit)) : null;
+      const saved = credits ? await api.saveCredits(result.outPath, credits).catch(() => null) : null;
+      setStatus(`Exported in ${minutes} min to ${result.outPath}.${saved ? ' The music credits are in a text file beside it, ready for the description.' : ''}${blank}`);
+    }
   } catch (error) {
     fail(error);
   } finally {

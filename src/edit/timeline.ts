@@ -6,6 +6,7 @@
 
 import { DEFAULT_TITLE_S, MIN_TITLE_S, TITLE_TEMPLATES, normaliseStyle, type TitleItem, type TitleStyle } from './titles.ts';
 import { DEFAULT_BLUR_S, DEFAULT_STRENGTH, MIN_BLUR_S, normaliseBlur, tidyBlur, type BlurItem } from './blur.ts';
+import { normaliseCredit, type Credit } from './music-library.ts';
 import { DEFAULT_CAPTION_STYLE, MIN_CAPTION_S, speechSpans, tidyCaption, tidyCaptionStyle, type Caption, type CaptionStyle } from './captions.ts';
 
 /** How one piece gives way to the next. The names are ffmpeg's, which draws them in the export. */
@@ -183,6 +184,8 @@ export interface MusicItem {
   volume: number;
   fadeIn: number;
   fadeOut: number;
+  /** For music found in the app's library: who made it and its licence, for the video's credits. */
+  credit?: Credit;
 }
 
 export interface Timeline {
@@ -365,10 +368,11 @@ export function trimPiece(t: Timeline, id: string, edge: 'from' | 'to', clipTime
   };
 }
 
-export function addMusic(t: Timeline, file: { path: string; name: string; duration: number }, start: number): Timeline {
+export function addMusic(t: Timeline, file: { path: string; name: string; duration: number; credit?: Credit }, start: number): Timeline {
   const item: MusicItem = {
     id: newId('m'), path: file.path, name: file.name, duration: file.duration, start: Math.max(0, start),
     from: 0, to: file.duration, volume: 0.8, fadeIn: DEFAULT_FADE_S, fadeOut: DEFAULT_FADE_S,
+    ...(file.credit ? { credit: file.credit } : {}),
   };
   return { ...t, music: [...t.music, item] };
 }
@@ -421,6 +425,12 @@ export function joinSpans(spans: Span[], gap = DUCK_RAMP_S * 2): Span[] {
 export function duckSpans(t: Timeline): Span[] {
   const voice = t.voice.map(v => ({ start: v.start, end: v.start + musicLength(v) }));
   return joinSpans([...voice, ...(t.duckSpeech ? speechSpans(t.captions ?? []) : [])]);
+}
+
+/** The credits for the music heard in the finished video, each once. */
+export function musicCredits(t: Timeline): Credit[] {
+  const end = duration(t);
+  return t.music.filter(m => m.credit && m.start < end).map(m => m.credit!);
 }
 
 /** Replaces every subtitle, as finding speech again does. */
@@ -579,6 +589,7 @@ export function normaliseTimeline(raw: unknown): Timeline {
       id: String(m.id || newId(prefix)), path: m.path!, name: String(m.name ?? m.path!.split(/[\\/]/).pop()), duration: m.duration!,
       start: finite(m.start) ? m.start : 0, from: finite(m.from) ? m.from : 0, to: finite(m.to) ? m.to : m.duration!,
       volume: finite(m.volume) ? m.volume : volume, fadeIn: finite(m.fadeIn) ? m.fadeIn : 0, fadeOut: finite(m.fadeOut) ? m.fadeOut : 0,
+      ...(normaliseCredit(m.credit) ? { credit: normaliseCredit(m.credit) } : {}),
     }));
   const music = audio(t.music, 'm', 0.8);
   const voice = audio(t.voice, 'v', 1);

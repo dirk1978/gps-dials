@@ -134,9 +134,11 @@
         <div class="button-row edit-bin-tools">
           <button id="edit-add-all" title="Put every clip on the timeline in the order they were filmed">Add all to timeline</button>
           <button id="edit-add-music" title="Add a music file at the playhead. You can also drop music files onto the music track.">Add music</button>
+          <button id="edit-library-open" title="Browse free music you can use in any video, and add it at the playhead">Free music</button>
           <button id="edit-add-title" title="Add a title at the playhead (T)">Add title</button>
           <button id="edit-paste-title" title="Paste the copied title at the playhead (Ctrl+V)" disabled>Paste title</button>
           <button id="edit-add-blur" title="Blur a face, number plate or anything else, from the playhead (B)">Add blur</button>
+          <button id="edit-add-caption" title="Add a subtitle at the playhead and type its words (C)">Add subtitle</button>
         </div>
         <p class="hint edit-bin-hint">Drag clips onto the timeline, or double-click one to add it to the end.</p>
         <ul id="edit-bin" class="edit-bin"></ul>
@@ -247,6 +249,12 @@
           </div>
           <label class="check" id="edit-music-duck-row" title="Uses the subtitles to know when people are talking"><input id="edit-music-duck-speech" type="checkbox"> Lower the music while people in the clips talk</label>
           <p id="edit-music-duck-note" class="hint"></p>
+          <div id="edit-music-credit" class="edit-credit" hidden>
+            <h3>Credit</h3>
+            <p id="edit-music-credit-text"></p>
+            <p id="edit-music-credit-note" class="hint"></p>
+            <button id="edit-music-credit-copy">Copy credit</button>
+          </div>
           <button id="edit-music-remove">Remove music</button>
         </div>
         <div id="edit-cut-panel" hidden>
@@ -256,6 +264,33 @@
           <label>Length (s) <input id="edit-cut-length" type="number" min="0.1" max="5" step="0.1"></label>
           <p id="edit-cut-note" class="hint"></p>
           <button id="edit-cut-all" title="Give every cut on the timeline this transition">Use on every cut</button>
+        </div>
+        <div id="edit-library-panel" hidden>
+          <div class="edit-panel-head"><button class="edit-done" title="Back to sound and shortcuts (Esc)">&#8592; Done</button><h2>Free music</h2></div>
+          <p class="hint">Music you can use in any video, even a monetised one. Some ask for a credit: the app keeps it with the music and saves it beside your export.</p>
+          <label>From <select id="edit-library-source">
+            <option value="jamendo">Jamendo, with moods and tempos</option>
+            <option value="openverse">Openverse: Jamendo, ccMixter, Freesound and more</option>
+          </select></label>
+          <form id="edit-library-form" class="edit-library-search">
+            <input id="edit-library-query" type="search" placeholder="Such as upbeat, cinematic or acoustic" aria-label="Search for music">
+            <button type="submit">Search</button>
+          </form>
+          <div class="edit-library-moods">
+            <button type="button" data-mood="upbeat">Upbeat</button><button type="button" data-mood="chill">Chill</button><button type="button" data-mood="cinematic">Cinematic</button>
+            <button type="button" data-mood="acoustic">Acoustic</button><button type="button" data-mood="electronic">Electronic</button><button type="button" data-mood="rock">Rock</button>
+          </div>
+          <div class="export-pair" id="edit-library-jamendo">
+            <label>Vocals <select id="edit-library-vocals"><option value="">Any</option><option value="instrumental">Instrumental</option><option value="vocal">With singing</option></select></label>
+            <label>Tempo <select id="edit-library-speed"><option value="">Any</option><option value="low">Slow</option><option value="medium">Medium</option><option value="high">Fast</option></select></label>
+          </div>
+          <div class="export-pair">
+            <label id="edit-library-kind-row">Type <select id="edit-library-kind"><option value="music">Music</option><option value="sound_effect">Sound effects</option></select></label>
+            <label>Length <select id="edit-library-length"><option value="">Any</option><option value="short">30 s to 2 min</option><option value="medium">2 to 10 min</option><option value="long">Over 10 min</option></select></label>
+          </div>
+          <p id="edit-library-status" class="hint"></p>
+          <ul id="edit-library-results" class="edit-library-results"></ul>
+          <button id="edit-library-more" hidden>Show more</button>
         </div>
         <div id="edit-caption-panel" hidden>
           <div class="edit-panel-head"><button class="edit-done" title="Back to sound and shortcuts (Esc)">&#8592; Done</button><h2>Subtitle</h2></div>
@@ -409,7 +444,7 @@
           <div id="edit-lanes" class="edit-lanes">
             <div id="edit-ruler" class="edit-ruler" title="Drag left or right to zoom. Click to move the playhead."></div>
             <div id="edit-title-lane" class="edit-lane titles"><span id="edit-title-hint" class="lane-hint">Titles: press Add title or T</span></div>
-            <div id="edit-caption-lane" class="edit-lane captions"><span id="edit-caption-hint" class="lane-hint">Subtitles: Find speech in Sound, or press C to add one</span></div>
+            <div id="edit-caption-lane" class="edit-lane captions"><span id="edit-caption-hint" class="lane-hint">Subtitles: Find speech in Sound, or press Add subtitle or C</span></div>
             <div id="edit-blur-lane" class="edit-lane blurs"><span id="edit-blur-hint" class="lane-hint">Blurs: press Add blur or B</span></div>
             <div id="edit-video-lane" class="edit-lane video"><span id="edit-video-hint" class="lane-hint">Drag clips here</span></div>
             <div id="edit-music-lane" class="edit-lane music"><span id="edit-music-hint" class="lane-hint">Drop music here</span></div>

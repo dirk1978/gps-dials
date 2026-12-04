@@ -27,6 +27,8 @@ import type { ClipFacts } from '../overlay/advice.ts';
 import { cancelOverlays, exportVideo, planVideo, renderBatch, type OverlayBatch, type VideoBatch, type VideoItem } from './overlay-queue.ts';
 import { PROJECT_EXTENSION, addRecent, missingFiles, parseProject } from './project.ts';
 import { ensureProxy } from './proxy.ts';
+import { downloadTrack, previewHost, searchLibrary, servePreview, setUserAgent } from './music-library.ts';
+import type { LibrarySearch } from '../edit/music-library.ts';
 import { MODELS, downloadModel, listen, models, resultsDir, speechSupported, type SpeechProgress } from './speech.ts';
 
 const MEDIA_SCHEME = 'gpsdials-media';
@@ -62,8 +64,12 @@ const UNSAVED_PROMPT = {
   cancelId: 2,
 };
 
-function serveProxy(request: Request): Response {
-  const path = proxies.get(new URL(request.url).hostname);
+async function serveProxy(request: Request): Promise<Response> {
+  const host = new URL(request.url).hostname;
+  // A preview from the music library, streamed from where the track lives.
+  const preview = await servePreview(host, request).catch(() => new Response('Not available', { status: 502 }));
+  if (preview) return preview;
+  const path = proxies.get(host);
   if (!path) return new Response('Not found', { status: 404 });
   const size = statSync(path).size;
   const range = request.headers.get('range')?.match(/bytes=(\d+)-(\d*)/);
@@ -336,6 +342,24 @@ function registerIpc(): void {
     }
   });
   ipcMain.handle('cancel-speech', () => stopSpeech?.abort());
+
+  // Free music to browse, from Openverse.
+  setUserAgent(`gps-dials/${app.getVersion()} (+${PROJECT_URL})`);
+  ipcMain.handle('library-search', (_event, search: LibrarySearch) => searchLibrary(search));
+  ipcMain.handle('library-preview', (_event, id: string) => {
+    const host = previewHost(id);
+    return host ? `${MEDIA_SCHEME}://${host}/preview` : null;
+  });
+  // Kept in a music folder beside the clips, like voiceovers, so the project and its music stay together.
+  ipcMain.handle('library-download', (_event, id: string, near: string | null) => (
+    downloadTrack(id, [near ? join(dirname(near), 'music') : null, join(app.getPath('userData'), 'music')].filter((d): d is string => d != null))
+  ));
+  ipcMain.handle('save-credits', (_event, video: string, text: string) => {
+    if (!/\.mp4$/i.test(video) || !existsSync(video)) return null;
+    const path = `${video.slice(0, -4)} credits.txt`;
+    writeFileSync(path, text);
+    return path;
+  });
 
   const titleStylesFile = () => join(app.getPath('userData'), 'title-styles.json');
   ipcMain.handle('title-styles', () => readTitleStyles(titleStylesFile()));

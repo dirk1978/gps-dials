@@ -615,6 +615,21 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 .edit-caption-box { position: absolute; pointer-events: auto; cursor: move; outline: 2px dashed rgba(111, 211, 224, 0.95); outline-offset: -2px; border-radius: 4px; }
 #edit-caption-text { width: 100%; resize: vertical; font: inherit; }
 .edit-progress { width: 100%; }
+.edit-library-search { display: flex; gap: 6px; }
+.edit-library-search input { flex: 1; min-width: 0; }
+.edit-library-moods { display: flex; flex-wrap: wrap; gap: 4px; }
+.edit-library-moods button { padding: 3px 9px; font-size: 12px; border-radius: 999px; }
+.edit-library-results { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.edit-library-results li { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.edit-library-results li.playing { border-color: var(--accent); }
+.edit-library-play { width: 32px; height: 32px; padding: 0; border-radius: 50%; }
+.edit-library-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.edit-library-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.edit-library-meta, .edit-library-tags { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.edit-licence { display: inline-block; padding: 0 5px; border-radius: 4px; border: 1px solid var(--line); font-size: 10px; color: var(--text); }
+.edit-licence.credit { border-color: #ffd166; color: #ffd166; }
+.edit-licence.cid { border-color: #7bd88f; color: #7bd88f; }
+.edit-credit p { margin: 0; overflow-wrap: anywhere; }
 .edit-blur { position: absolute; top: 3px; bottom: 3px; display: flex; align-items: center; padding: 0 8px; border-radius: 6px; background: repeating-linear-gradient(135deg, #3d4656 0 6px, #333b49 6px 12px); border: 1px solid rgba(255, 209, 102, 0.7); overflow: hidden; cursor: grab; font-size: 12px; }
 .edit-blur.selected { outline: 2px solid var(--accent); outline-offset: -1px; z-index: 1; }
 .edit-inspector textarea { width: 100%; resize: vertical; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }

@@ -5,6 +5,7 @@ import {
   type MusicItem, type Piece, type Timeline, type TransitionKind,
 } from '../../edit/timeline.ts';
 import { blurAt, placeBlur, type BlurItem } from '../../edit/blur.ts';
+import { creditFor, creditLine, licenceLabel, type Credit, type LibraryKind, type LibraryLength, type LibrarySearch, type LibrarySource, type LibrarySpeed, type LibraryVocals, type LibraryTrack } from '../../edit/music-library.ts';
 import { DEFAULT_CAPTION_STYLE, captionAt, captionBand, captionsFromSpeech, drawCaption, type Caption, type CaptionCtx, type SpeechLine } from '../../edit/captions.ts';
 import { TITLE_TEMPLATES, drawTitle, type Picture, type TitleCtx, type TitleItem, type TitleStyle } from '../../edit/titles.ts';
 import { FONTS } from '../../overlay/template.ts';
@@ -57,6 +58,12 @@ export interface EditHost {
   /** What each clip says, in its own time. Downloads the model first if it's needed. */
   findSpeech(clips: string[], options: { model: string; language: string }): Promise<Record<string, SpeechLine[]>>;
   cancelSpeech(): Promise<void>;
+  /** Free music from Openverse: a page of tracks for a search. */
+  librarySearch(search: LibrarySearch): Promise<{ tracks: LibraryTrack[]; pages: number; count: number }>;
+  /** Where a found track can be played from, as a preview. */
+  libraryPreview(id: string): Promise<string | null>;
+  /** Downloads a found track, kept beside the clip given, and returns where it went. */
+  libraryDownload(id: string, near: string | null): Promise<string>;
   onSpeechProgress(listener: (progress: { stage: 'download'; fraction: number } | { stage: 'listen'; clip: number; count: number; fraction: number }) => void): void;
 }
 
@@ -686,6 +693,158 @@ export function createEditView(host: EditHost) {
     $<HTMLTextAreaElement>('edit-caption-text').focus();
   }
 
+  // ---- Free music ----
+
+  let browsing = false;
+  let library: { search: LibrarySearch; tracks: LibraryTrack[]; pages: number; count: number } | null = null;
+  let librarySearching = false;
+  const libraryPlayer = new Audio();
+  let previewing: string | null = null;
+
+  function openLibrary(): void {
+    pause();
+    selected = null;
+    browsing = true;
+    render();
+    const query = $<HTMLInputElement>('edit-library-query');
+    query.focus();
+    query.select();
+  }
+
+  function stopPreview(): void {
+    libraryPlayer.pause();
+    libraryPlayer.removeAttribute('src');
+    libraryPlayer.load();
+    previewing = null;
+  }
+
+  async function searchLibrary(more = false): Promise<void> {
+    const query = $<HTMLInputElement>('edit-library-query').value.trim();
+    const source = $<HTMLSelectElement>('edit-library-source').value as LibrarySource;
+    // Jamendo with no words shows its most popular music. Openverse needs words.
+    if ((!query && source !== 'jamendo') || librarySearching) return;
+    const search: LibrarySearch = more && library
+      ? { ...library.search, page: library.search.page + 1 }
+      : {
+        source, query, kind: $<HTMLSelectElement>('edit-library-kind').value as LibraryKind, length: $<HTMLSelectElement>('edit-library-length').value as LibraryLength,
+        vocals: $<HTMLSelectElement>('edit-library-vocals').value as LibraryVocals, speed: $<HTMLSelectElement>('edit-library-speed').value as LibrarySpeed, page: 1,
+      };
+    librarySearching = true;
+    $('edit-library-status').textContent = 'Searching…';
+    try {
+      const page = await host.librarySearch(search);
+      library = { search, tracks: more && library ? [...library.tracks, ...page.tracks] : page.tracks, pages: page.pages, count: page.count };
+      if (!more) stopPreview();
+    } catch (error) {
+      $('edit-library-status').textContent = String((error as Error).message ?? error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      librarySearching = false;
+      return;
+    }
+    librarySearching = false;
+    renderLibrary();
+    if (!more) $('edit-library-results').scrollIntoView({ block: 'nearest' });
+  }
+
+  function renderLibrary(): void {
+    const status = $('edit-library-status');
+    const list = $('edit-library-results');
+    const jamendo = $<HTMLSelectElement>('edit-library-source').value === 'jamendo';
+    $('edit-library-jamendo').hidden = !jamendo;
+    $('edit-library-kind-row').hidden = jamendo;
+    if (!library) {
+      status.textContent = 'Search, or pick a mood to start.';
+      list.replaceChildren();
+      $('edit-library-more').hidden = true;
+      return;
+    }
+    status.textContent = library.tracks.length
+      ? `${library.count > library.tracks.length ? `Showing ${library.tracks.length} of about ${library.count.toLocaleString()}` : `${library.tracks.length} found`}. Press play to listen, then Add to put it at the playhead.`
+      : 'Nothing found. Try other words, or fewer filters.';
+    list.replaceChildren(...library.tracks.map(libraryItem));
+    $('edit-library-more').hidden = library.search.page >= library.pages;
+  }
+
+  function libraryItem(track: LibraryTrack): HTMLElement {
+    const item = document.createElement('li');
+    item.classList.toggle('playing', previewing === track.id);
+    const play = document.createElement('button');
+    play.className = 'edit-library-play';
+    play.textContent = previewing === track.id ? '❚❚' : '▶';
+    play.title = previewing === track.id ? 'Stop listening' : 'Listen';
+    play.addEventListener('click', () => void togglePreview(track));
+    const info = document.createElement('div');
+    info.className = 'edit-library-info';
+    const title = document.createElement('span');
+    title.className = 'edit-library-title';
+    title.textContent = track.title;
+    title.title = `${track.title}\nby ${track.creator}${track.provider ? `, from ${track.provider}` : ''}`;
+    const meta = document.createElement('span');
+    meta.className = 'edit-library-meta';
+    const badge = document.createElement('span');
+    badge.className = `edit-licence${track.license === 'by' ? ' credit' : ''}`;
+    badge.textContent = track.license === 'by' ? `${licenceLabel(track.license)}, credit` : licenceLabel(track.license);
+    badge.title = track.license === 'by' ? 'Free to use if you credit the artist. The app keeps the credit and saves it beside your export.' : 'Free to use, no credit needed.';
+    meta.append(`${track.creator}${track.duration ? ` · ${host.clock(track.duration)}` : ''} `, badge);
+    if (track.contentIdFree) {
+      const free = document.createElement('span');
+      free.className = 'edit-licence cid';
+      free.textContent = 'No Content ID';
+      free.title = 'Jamendo says YouTube\'s Content ID won\'t claim this track.';
+      meta.append(' ', free);
+    }
+    const tags = document.createElement('span');
+    tags.className = 'edit-library-tags';
+    tags.textContent = track.tags.join(', ');
+    info.append(title, meta, tags);
+    const add = document.createElement('button');
+    add.textContent = 'Add';
+    add.title = 'Download it and put it on the music track at the playhead';
+    add.addEventListener('click', () => void addFromLibrary(track, add));
+    item.append(play, info, add);
+    return item;
+  }
+
+  async function togglePreview(track: LibraryTrack): Promise<void> {
+    if (previewing === track.id) {
+      stopPreview();
+      renderLibrary();
+      return;
+    }
+    pause();
+    const url = await host.libraryPreview(track.id);
+    if (!url) return;
+    previewing = track.id;
+    libraryPlayer.src = url;
+    libraryPlayer.volume = 0.8;
+    renderLibrary();
+    libraryPlayer.play().catch(() => {
+      if (previewing !== track.id) return;
+      previewing = null;
+      renderLibrary();
+      host.status(`"${track.title}" won't play right now. Try another, or try again in a moment.`);
+    });
+  }
+
+  async function addFromLibrary(track: LibraryTrack, button: HTMLButtonElement): Promise<void> {
+    if (timeline.pieces.length === 0) {
+      host.status('Add clips to the timeline first, then music under them.');
+      return;
+    }
+    button.disabled = true;
+    button.textContent = 'Adding…';
+    try {
+      const path = await host.libraryDownload(track.id, timeline.pieces[0].path);
+      stopPreview();
+      browsing = false;
+      await addMusicFile(path, Math.min(time, Math.max(0, duration(timeline) - 1)), creditFor(track));
+      host.status(`Added "${track.title}" by ${track.creator}${track.license === 'by' ? '. Its credit is saved beside the video when you export' : ''}.`);
+    } catch (error) {
+      host.status(String((error as Error).message ?? error).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+      button.disabled = false;
+      button.textContent = 'Add';
+    }
+  }
+
   // ---- Speech ----
 
   let speechBusy = false;
@@ -822,6 +981,7 @@ export function createEditView(host: EditHost) {
   /** Back to the sound settings and shortcuts. */
   function deselect(): void {
     selected = null;
+    browsing = false;
     render();
   }
 
@@ -1084,11 +1244,11 @@ export function createEditView(host: EditHost) {
     $('edit-stage').classList.toggle('recording', recorder != null);
   }
 
-  async function addMusicFile(path: string, at: number): Promise<void> {
+  async function addMusicFile(path: string, at: number, credit?: Credit): Promise<void> {
     try {
       const file = await host.loadAudio(path);
       audioUrls.set(path, file.url);
-      const next = addMusic(timeline, file, at);
+      const next = addMusic(timeline, { ...file, credit }, at);
       selected = next.music.at(-1)!.id;
       commit(next);
       host.status(`Added ${file.name}. Drag it to move it, or its ends to trim it.`);
@@ -1497,6 +1657,9 @@ export function createEditView(host: EditHost) {
     const blur = timeline.blurs.find(b => b.id === selected);
     $('edit-blur-panel').hidden = !blur;
     if (blur) renderBlurPanel(blur);
+    if (selected) browsing = false;
+    $('edit-library-panel').hidden = !browsing;
+    if (!browsing && previewing) stopPreview();
     const caption = timeline.captions.find(c => c.id === selected);
     $('edit-caption-panel').hidden = !caption;
     if (caption) renderCaptionPanel(caption);
@@ -1506,7 +1669,7 @@ export function createEditView(host: EditHost) {
     $('edit-music-panel').hidden = !music;
     $('edit-title-panel').hidden = !title;
     $('edit-cut-panel').hidden = cutIndex < 1;
-    const anything = Boolean(piece || music || title || blur || caption || cutIndex >= 1);
+    const anything = Boolean(piece || music || title || blur || caption || cutIndex >= 1 || browsing);
     $('edit-nothing').hidden = anything;
     $('edit-sound-panel').hidden = anything;
     // Something newly picked starts at the top of its own panel.
@@ -1534,6 +1697,13 @@ export function createEditView(host: EditHost) {
       set('edit-music-start', music.start);
       set('edit-music-fade-in', music.fadeIn);
       set('edit-music-fade-out', music.fadeOut);
+      $('edit-music-credit').hidden = !music.credit;
+      if (music.credit) {
+        $('edit-music-credit-text').textContent = creditLine(music.credit);
+        $('edit-music-credit-note').textContent = music.credit.required
+          ? 'The licence asks for this credit. It\'s saved in a text file beside the video when you export, ready to paste into the description.'
+          : 'No credit is needed, but it\'s saved beside the export anyway, as a thank you to the artist.';
+      }
       $('edit-music-duck-row').hidden = Boolean(voice);
       $<HTMLInputElement>('edit-music-duck-speech').checked = timeline.duckSpeech;
       $('edit-music-duck-note').hidden = Boolean(voice);
@@ -2000,6 +2170,38 @@ export function createEditView(host: EditHost) {
     addClips(clips.map(c => c.path));
     host.status(`Added ${clips.length} clips in the order they were filmed.`);
   });
+  $('edit-library-open').addEventListener('click', () => {
+    openLibrary();
+    renderLibrary();
+    // The first time, Jamendo's most popular music, so there's something to listen to straight away.
+    if (!library && $<HTMLSelectElement>('edit-library-source').value === 'jamendo') void searchLibrary();
+  });
+  $('edit-library-source').addEventListener('change', () => {
+    library = null;
+    renderLibrary();
+    void searchLibrary();
+  });
+  $('edit-library-form').addEventListener('submit', event => {
+    event.preventDefault();
+    void searchLibrary();
+  });
+  for (const mood of document.querySelectorAll<HTMLButtonElement>('.edit-library-moods button')) {
+    mood.addEventListener('click', () => {
+      $<HTMLInputElement>('edit-library-query').value = mood.dataset.mood!;
+      void searchLibrary();
+    });
+  }
+  for (const id of ['edit-library-kind', 'edit-library-length', 'edit-library-vocals', 'edit-library-speed']) $(id).addEventListener('change', () => void searchLibrary());
+  $('edit-library-more').addEventListener('click', () => void searchLibrary(true));
+  libraryPlayer.addEventListener('ended', () => {
+    previewing = null;
+    renderLibrary();
+  });
+  $('edit-music-credit-copy').addEventListener('click', () => {
+    const credit = timeline.music.find(m => m.id === selected)?.credit;
+    if (!credit) return;
+    void navigator.clipboard.writeText(creditLine(credit)).then(() => host.status('Copied the credit.'));
+  });
   $('edit-add-music').addEventListener('click', async () => {
     const path = await host.pickAudio();
     if (path) await addMusicFile(path, time);
@@ -2190,6 +2392,7 @@ export function createEditView(host: EditHost) {
   $('edit-duck-speech').addEventListener('change', event => void duckSpeech(event));
   $('edit-music-duck-speech').addEventListener('change', event => void duckSpeech(event));
   $('edit-add-blur').addEventListener('click', addBlurHere);
+  $('edit-add-caption').addEventListener('click', addCaptionHere);
   const blurLayer = $('edit-blurs');
   blurLayer.addEventListener('pointerdown', onBlurDown);
   blurLayer.addEventListener('pointermove', onBlurMove);
@@ -2410,7 +2613,7 @@ export function createEditView(host: EditHost) {
       else if (key === 'delete' || key === 'backspace') removeSelected();
       else if (key === ',' || key === 'arrowleft') frameStep(event.shiftKey ? -10 : -1);
       else if (key === '.' || key === 'arrowright') frameStep(event.shiftKey ? 10 : 1);
-      else if (key === 'escape' && selected) deselect();
+      else if (key === 'escape' && (selected || browsing)) deselect();
       else if (key === 'home') seek(0);
       else if (key === 'end') seek(duration(timeline));
       else if (key === '=' || key === '+') setZoom(pps * 1.5);
