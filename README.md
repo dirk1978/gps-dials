@@ -44,7 +44,7 @@ The **Edit** tab is a video editor built for ride footage, so you don't need ano
 
 ![The Edit tab with three clips joined by transitions, a title over the picture, music with its waveform and a voiceover, and the dials drawn on](docs/screenshots/edit.jpg)
 
-- **Cutting:** split at the playhead with S, drag clips to reorder them, drag either end to trim, and undo anything. Each clip shows frames from the moments it covers.
+- **Cutting:** split at the playhead with S, drag clips to reorder them, drag either end to trim, and undo anything. Each clip shows frames from the moments it covers, with its own sound underneath so you can find the talking. Drag the time ruler left or right to zoom, and press the back-to-start button to jump to the beginning.
 - **Titles:** eight built-in styles, from a lower third to an end card, with your own words, colours, font, size, position, logo and motion in and out. Save a look as your own template to use in any project.
 - **Transitions:** click the **+** between two clips for a crossfade, a dip to black or white, a wipe, a slide or a circle, at the length you choose.
 - **Music:** drop a song on the music track, trim it, set its volume and fades. Music still playing when the video ends fades out with it.
