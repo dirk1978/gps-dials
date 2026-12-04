@@ -56,6 +56,10 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const CLIP_TYPE = 'application/x-gpsdials-clip';
 const AUDIO_FILE = /\.(mp3|m4a|aac|wav|flac|ogg|opus)$/i;
 const DRAG_START_PX = 4;
+/** Pixels of dragging along the ruler that double or halve the zoom. */
+const ZOOM_DRAG_PX = 120;
+/** Height of the clip sound waveform along the bottom of each piece. */
+const CLIP_WAVE_PX = 24;
 const EDGE_PX = 8;
 const MIN_PPS = 0.5;
 const MAX_PPS = 400;
@@ -88,7 +92,8 @@ type Drag =
   | { kind: 'music-trim'; id: string; edge: 'from' | 'to'; base: Timeline }
   | { kind: 'title-move'; id: string; startX: number; moved: boolean; base: Timeline; original: number }
   | { kind: 'title-trim'; id: string; edge: 'from' | 'to'; base: Timeline }
-  | { kind: 'seek' };
+  | { kind: 'seek' }
+  | { kind: 'zoom'; startX: number; startPps: number; anchor: number; moved: boolean };
 
 export function createEditView(host: EditHost) {
   let timeline: Timeline = { ...EMPTY_TIMELINE };
@@ -810,6 +815,11 @@ export function createEditView(host: EditHost) {
     const strip = strips.get(piece.path);
     const clipLength = previews.get(piece.path)?.duration;
     if (strip && clipLength) block.append(thumbnails(piece, strip, clipLength));
+    // The clip's own sound along the bottom, so speaking and other loud moments are easy to find.
+    wantWave(piece.path);
+    const sound = waves.get(piece.path);
+    const fileLength = clipLength ?? host.clips().find(c => c.path === piece.path)?.duration;
+    if (sound?.length && fileLength) block.append(waveCanvas(piece.from, pieceLength(piece), fileLength, sound, CLIP_WAVE_PX, 'edit-wave clip', 'rgba(150, 240, 200, 0.95)'));
     const label = document.createElement('span');
     label.className = 'edit-label';
     label.textContent = nameOf(piece.path);
@@ -824,7 +834,7 @@ export function createEditView(host: EditHost) {
   function thumbnails(piece: Piece, strip: { url: string; frames: number; aspect: number }, clipLength: number): HTMLElement {
     const row = document.createElement('div');
     row.className = 'edit-thumbs';
-    const tall = 62;
+    const tall = 82;
     const wide = tall * strip.aspect;
     const across = Math.max(2, x(pieceLength(piece)));
     const count = Math.min(200, Math.ceil(across / wide));
@@ -842,17 +852,18 @@ export function createEditView(host: EditHost) {
   }
 
   /** The sound's shape across the stretch of the file that plays. */
-  function waveCanvas(m: MusicItem, wave: number[], tall: number): HTMLCanvasElement {
+  /** The sound's shape across the stretch of the file that plays: `from` for `length` seconds of a file `fileLength` long. */
+  function waveCanvas(from: number, length: number, fileLength: number, wave: number[], tall: number, className = 'edit-wave', colour = 'rgba(255, 255, 255, 0.45)'): HTMLCanvasElement {
     const canvas = document.createElement('canvas');
-    canvas.className = 'edit-wave';
-    const across = Math.min(4000, Math.max(2, Math.round(x(musicLength(m)))));
+    canvas.className = className;
+    const across = Math.min(4000, Math.max(2, Math.round(x(length))));
     canvas.width = across;
     canvas.height = tall;
     const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.fillStyle = colour;
     for (let px = 0; px < across; px++) {
-      const at = m.from + (px / across) * musicLength(m);
-      const level = wave[Math.min(wave.length - 1, Math.floor((at / m.duration) * wave.length))] ?? 0;
+      const at = from + (px / across) * length;
+      const level = wave[Math.min(wave.length - 1, Math.floor((at / fileLength) * wave.length))] ?? 0;
       const h = Math.max(1, level * tall);
       ctx.fillRect(px, (tall - h) / 2, 1, h);
     }
@@ -878,7 +889,7 @@ export function createEditView(host: EditHost) {
     label.textContent = `♪ ${m.name}`;
     wantWave(m.path);
     const wave = waves.get(m.path);
-    if (wave?.length) block.append(waveCanvas(m, wave, timeline.voice.includes(m) ? 32 : 38));
+    if (wave?.length) block.append(waveCanvas(m.from, musicLength(m), m.duration, wave, timeline.voice.includes(m) ? 32 : 38));
     block.append(fadeIn, fadeOut, label, edge('from'), edge('to'));
     return block;
   }
@@ -1144,6 +1155,11 @@ export function createEditView(host: EditHost) {
     const hit = pieceAt(event.target);
     const lanes = $('edit-lanes');
     lanes.setPointerCapture(event.pointerId);
+    // Dragging along the ruler zooms, keeping the moment you grabbed under the pointer. A click moves the playhead.
+    if ((event.target as HTMLElement).closest('#edit-ruler')) {
+      drag = { kind: 'zoom', startX: event.clientX, startPps: pps, anchor: timeAtX(event.clientX), moved: false };
+      return;
+    }
     if (!hit) {
       selected = null;
       drag = { kind: 'seek' };
@@ -1185,6 +1201,13 @@ export function createEditView(host: EditHost) {
     }
     if (drag.kind === 'seek') {
       seek(timeAtX(event.clientX));
+      return;
+    }
+    if (drag.kind === 'zoom') {
+      const moved = event.clientX - drag.startX;
+      if (!drag.moved && Math.abs(moved) < DRAG_START_PX) return;
+      drag.moved = true;
+      setZoom(drag.startPps * 2 ** (moved / ZOOM_DRAG_PX), drag.anchor);
       return;
     }
     if (drag.kind === 'piece-move') {
@@ -1256,7 +1279,11 @@ export function createEditView(host: EditHost) {
     const finished = drag;
     drag = null;
     $('edit-lanes').releasePointerCapture?.(event.pointerId);
-    if (!finished || finished.kind === 'seek') return;
+    if (finished?.kind === 'zoom' && !finished.moved) {
+      seek(finished.anchor);
+      return;
+    }
+    if (!finished || finished.kind === 'seek' || finished.kind === 'zoom') return;
     if (finished.kind === 'piece-move') {
       const index = dropIndex;
       dropIndex = null;
@@ -1346,6 +1373,7 @@ export function createEditView(host: EditHost) {
   });
   $('edit-play').addEventListener('click', () => { if (playing) pause(); else void play(); });
   $('edit-back').addEventListener('click', () => frameStep(-1));
+  $('edit-start').addEventListener('click', () => seek(0));
   $('edit-forward').addEventListener('click', () => frameStep(1));
   $('edit-split').addEventListener('click', split);
   $('edit-delete').addEventListener('click', removeSelected);

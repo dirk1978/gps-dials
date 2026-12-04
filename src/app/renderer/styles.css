@@ -571,10 +571,11 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 .edit-zoom input { width: 160px; }
 .edit-timeline { overflow-x: auto; overflow-y: hidden; }
 .edit-lanes { position: relative; min-width: 100%; padding-bottom: 6px; touch-action: none; user-select: none; }
-.edit-ruler { position: relative; height: 22px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.edit-ruler { position: relative; height: 22px; border-bottom: 1px solid var(--line); cursor: ew-resize; }
 .edit-tick { position: absolute; top: 0; bottom: 0; padding: 3px 0 0 4px; border-left: 1px solid var(--line); color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .edit-lane { position: relative; margin-top: 6px; background: rgba(255, 255, 255, 0.03); }
-.edit-lane.video { height: 64px; }
+.edit-lane.video { height: 84px; }
+.edit-piece { padding-bottom: 28px; }
 .edit-lane.music { height: 40px; }
 .edit-lane.titles { height: 30px; margin-top: 4px; }
 .edit-lane.voice { height: 34px; }
@@ -585,7 +586,7 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 #edit-stage.recording { outline: 3px solid #c0303f; outline-offset: -3px; }
 #edit-mic-row[hidden] { display: none; }
 .edit-inspector select { width: 100%; max-width: none; }
-.edit-cut { position: absolute; top: 18px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: rgba(13, 17, 27, 0.75); border: 1px dashed rgba(255, 255, 255, 0.45); color: var(--text); font-size: 13px; cursor: pointer; z-index: 2; }
+.edit-cut { position: absolute; top: 22px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: rgba(13, 17, 27, 0.75); border: 1px dashed rgba(255, 255, 255, 0.45); color: var(--text); font-size: 13px; cursor: pointer; z-index: 2; }
 .edit-cut.has { border-style: solid; border-color: var(--accent); background: rgba(255, 154, 61, 0.35); }
 .edit-cut.selected { outline: 2px solid var(--accent); }
 .edit-title { position: absolute; top: 3px; bottom: 3px; display: flex; align-items: center; padding: 0 8px; border-radius: 6px; background: linear-gradient(180deg, #4b3a6e, #34284f); border: 1px solid var(--title-accent, #b48cff); overflow: hidden; cursor: grab; }
@@ -619,6 +620,7 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 .edit-thumbs { position: absolute; inset: 0; display: flex; overflow: hidden; border-radius: inherit; opacity: 0.85; pointer-events: none; }
 .edit-thumbs span { flex: none; height: 100%; background-repeat: no-repeat; }
 .edit-wave { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+.edit-wave.clip { top: auto; bottom: 0; height: 24px; background: rgba(13, 17, 27, 0.6); }
 .edit-piece .edit-label, .edit-piece .edit-length, .edit-music .edit-label { padding: 0 4px; border-radius: 4px; background: rgba(13, 17, 27, 0.6); justify-self: start; }
 .edit-piece.waiting { background-image: repeating-linear-gradient(135deg, transparent 0 8px, rgba(0, 0, 0, 0.25) 8px 16px), linear-gradient(180deg, hsl(var(--hue) 30% 32%), hsl(var(--hue) 30% 22%)); }
 .edit-piece.dragging { opacity: 0.45; }

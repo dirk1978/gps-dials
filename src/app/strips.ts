@@ -12,6 +12,9 @@ const MIN_FRAMES = 6;
 const MAX_FRAMES = 120;
 const AT_ONCE = 4;
 const PEAKS = 2000;
+/** Long clips get more detail, so a short stretch of one still shows each word. */
+const PEAKS_PER_SECOND = 25;
+const MAX_PEAKS = 60000;
 const WAVE_RATE = 4000;
 const TURNS: Record<number, string> = { 90: 'transpose=1,', 180: 'hflip,vflip,', 270: 'transpose=2,' };
 
@@ -87,7 +90,7 @@ export async function waveform(path: string): Promise<number[]> {
   if (known) return known;
   const { stdout } = await run('ffmpeg', ['-v', 'error', '-i', path, '-ac', '1', '-ar', String(WAVE_RATE), '-f', 's16le', '-'], { encoding: 'buffer', maxBuffer: 1 << 28 });
   const samples = new Int16Array(stdout.buffer, stdout.byteOffset, Math.floor(stdout.byteLength / 2));
-  const result = peaks(samples);
+  const result = peaks(samples, Math.min(MAX_PEAKS, Math.max(PEAKS, Math.round((samples.length / WAVE_RATE) * PEAKS_PER_SECOND))));
   waves.set(path, result);
   return result;
 }
