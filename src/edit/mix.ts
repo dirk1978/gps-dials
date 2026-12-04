@@ -1,4 +1,39 @@
-import { DUCK_RAMP_S, endFade, musicLength, type MusicItem } from './timeline.ts';
+import { DUCK_RAMP_S, endFade, musicLength, type MusicItem, type VolumePoint } from './timeline.ts';
+
+const num = (n: number) => String(Number(n.toFixed(4)));
+
+/**
+ * An ffmpeg expression for a piece's volume line, for a stretch that starts `start` seconds into
+ * the clip: straight lines between the points, level before the first and after the last.
+ */
+export function volumeExpression(points: VolumePoint[], start: number): string {
+  const c = `(t+${num(start)})`;
+  let expr = num(points.at(-1)!.gain);
+  for (let i = points.length - 1; i >= 1; i--) {
+    const [a, b] = [points[i - 1], points[i]];
+    const span = b.at - a.at;
+    const line = span < 1e-6 ? num(b.gain) : `${num(a.gain)}+(${num(b.gain - a.gain)})*(${c}-${num(a.at)})/${num(span)}`;
+    expr = `if(lt(${c},${num(b.at)}),${line},${expr})`;
+  }
+  return `if(lt(${c},${num(points[0].at)}),${num(points[0].gain)},${expr})`;
+}
+
+/** The sound of one stretch of a piece: its volume line and any fades, or null when it plays as filmed. */
+export function pieceSoundFilter(points: VolumePoint[] | undefined, start: number, length: number, fadeIn = 0, fadeOut = 0): string | null {
+  const parts: string[] = [];
+  if (points?.length) parts.push(`volume='${volumeExpression(points, start)}':eval=frame`);
+  if (fadeIn > 0) parts.push(`afade=t=in:st=0:d=${num(fadeIn)}`);
+  if (fadeOut > 0) parts.push(`afade=t=out:st=${num(Math.max(0, length - fadeOut))}:d=${num(fadeOut)}`);
+  return parts.length ? parts.join(',') : null;
+}
+
+/** A piece's picture fading up from black and down to it, or null for none. */
+export function pieceFadeFilter(length: number, fadeIn = 0, fadeOut = 0): string | null {
+  const parts: string[] = [];
+  if (fadeIn > 0) parts.push(`fade=t=in:st=0:d=${num(fadeIn)}`);
+  if (fadeOut > 0) parts.push(`fade=t=out:st=${num(Math.max(0, length - fadeOut))}:d=${num(fadeOut)}`);
+  return parts.length ? parts.join(',') : null;
+}
 
 const AUDIO_OUT = ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2'];
 const round = (value: number) => Number(value.toFixed(3));

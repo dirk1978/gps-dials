@@ -1,5 +1,5 @@
 import {
-  DEFAULT_TRANSITION_S, EMPTY_TIMELINE, TRANSITIONS, addMusic, addPieces, addTitle, addVoice, pasteTitle, duckGain, blendAt, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
+  DEFAULT_TRANSITION_S, EMPTY_TIMELINE, TRANSITIONS, addMusic, addPieces, addTitle, addVoice, pasteTitle, pieceFades, fadeGain, volumeAt, setPieceFades, setVolumePoints, type VolumePoint, duckGain, blendAt, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
   MAX_ZOOM, WHOLE_FRAME, pieceLength, pieceStarts, removeItem, setFraming, setTransition, splitAt, transitionLength, trimMusic, trimPiece, trimTitle, viewAt,
   type Framing, type View,
   type MusicItem, type Piece, type Timeline, type TransitionKind,
@@ -59,7 +59,10 @@ const DRAG_START_PX = 4;
 /** Pixels of dragging along the ruler that double or halve the zoom. */
 const ZOOM_DRAG_PX = 120;
 /** Height of the clip sound waveform along the bottom of each piece. */
-const CLIP_WAVE_PX = 24;
+const CLIP_WAVE_PX = 36;
+/** How close, in pixels, a click must be to a volume point to grab it rather than add one. */
+const POINT_GRAB_PX = 7;
+const DOUBLE_CLICK_MS = 450;
 const EDGE_PX = 8;
 const MIN_PPS = 0.5;
 const MAX_PPS = 400;
@@ -93,6 +96,8 @@ type Drag =
   | { kind: 'title-move'; id: string; startX: number; moved: boolean; base: Timeline; original: number }
   | { kind: 'title-trim'; id: string; edge: 'from' | 'to'; base: Timeline }
   | { kind: 'seek' }
+  | { kind: 'fade'; id: string; which: 'in' | 'out'; base: Timeline }
+  | { kind: 'volume'; id: string; index: number; base: Timeline }
   | { kind: 'zoom'; startX: number; startPps: number; anchor: number; moved: boolean };
 
 export function createEditView(host: EditHost) {
@@ -281,6 +286,22 @@ export function createEditView(host: EditHost) {
     }
   }
 
+  /** Each player's picture and sound at the level its piece's fades and volume line call for. */
+  function levelPlayers(): void {
+    players.forEach((player, i) => {
+      const index = timeline.pieces.findIndex(p => p.id === player.dataset.piece);
+      if (index < 0) return;
+      const piece = timeline.pieces[index];
+      const at = player.currentTime;
+      const shown = fadeGain(piece, pieceFades(timeline, index), at);
+      layers[i].style.opacity = shown < 1 ? String(shown) : '';
+      player.volume = clamp(timeline.clipVolume * shown * volumeAt(piece.volume, at), 0, 1);
+    });
+  }
+
+  /** The volume line's level for whatever a player is showing. */
+  const lineFor = (player: HTMLVideoElement) => volumeAt(timeline.pieces.find(p => p.id === player.dataset.piece)?.volume, player.currentTime);
+
   /** Puts a piece into a player, ready at a point in its clip. */
   function load(player: HTMLVideoElement, piece: Piece, clipTime: number): boolean {
     const preview = previews.get(piece.path);
@@ -328,6 +349,7 @@ export function createEditView(host: EditHost) {
     }
     $('edit-waiting').hidden = true;
     showPlayer(active);
+    levelPlayers();
   }
 
   // ---- Transitions ----
@@ -356,8 +378,8 @@ export function createEditView(host: EditHost) {
       out.style.transform = `translateY(${-p * 100}%)`;
       inc.style.transform = `translateY(${(1 - p) * 100}%)`;
     } else if (kind === 'circleopen') inc.style.clipPath = `circle(${p * 75}% at 50% 50%)`;
-    players[outgoing].volume = timeline.clipVolume * (1 - p);
-    players[1 - outgoing].volume = timeline.clipVolume * p;
+    players[outgoing].volume = clamp(timeline.clipVolume * (1 - p) * lineFor(players[outgoing]), 0, 1);
+    players[1 - outgoing].volume = clamp(timeline.clipVolume * p * lineFor(players[1 - outgoing]), 0, 1);
   }
 
   function clearLayer(layer: HTMLElement): void {
@@ -370,7 +392,7 @@ export function createEditView(host: EditHost) {
   function clearBlend(): void {
     layers.forEach(clearLayer);
     $('edit-stage').style.background = '';
-    for (const p of players) p.volume = timeline.clipVolume;
+    levelPlayers();
   }
 
   /** While playing into a transition, starts the next piece under the one going out, and mixes them. */
@@ -436,7 +458,11 @@ export function createEditView(host: EditHost) {
     ctx.clearRect(0, 0, width, height);
     if (!at) return;
     // The dials go under the titles, as they do in the export.
-    if ($<HTMLInputElement>('edit-show-dials').checked) host.drawDials(ctx, width, height, at.piece.path, at.clipTime);
+    if ($<HTMLInputElement>('edit-show-dials').checked) {
+      ctx.globalAlpha = blendAt(timeline, time) ? 1 : fadeGain(at.piece, pieceFades(timeline, at.index), at.clipTime);
+      host.drawDials(ctx, width, height, at.piece.path, at.clipTime);
+      ctx.globalAlpha = 1;
+    }
     for (const title of timeline.titles) {
       drawTitle(ctx as unknown as TitleCtx, title, width, height, time - title.start, logoFor(title.style.logo) as unknown as Picture | null);
     }
@@ -644,7 +670,7 @@ export function createEditView(host: EditHost) {
         sounds.delete(id);
       }
     }
-    for (const p of players) p.volume = timeline.clipVolume;
+    levelPlayers();
     for (const m of tracks) {
       const sound = sounds.get(m.id);
       if (!sound) {
@@ -835,7 +861,7 @@ export function createEditView(host: EditHost) {
       const tick = document.createElement('span');
       tick.className = 'edit-tick';
       tick.style.left = `${x(t)}px`;
-      tick.textContent = host.clock(t);
+      tick.textContent = host.clock(t, step < 1);
       ticks.push(tick);
     }
     $('edit-ruler').replaceChildren(...ticks);
@@ -860,6 +886,27 @@ export function createEditView(host: EditHost) {
     const sound = waves.get(piece.path);
     const fileLength = clipLength ?? host.clips().find(c => c.path === piece.path)?.duration;
     if (sound?.length && fileLength) block.append(waveCanvas(piece.from, pieceLength(piece), fileLength, sound, CLIP_WAVE_PX, 'edit-wave clip', 'rgba(150, 240, 200, 0.95)'));
+    block.append(volumeLine(piece));
+    const index = timeline.pieces.indexOf(piece);
+    const fades = pieceFades(timeline, index);
+    const width = Math.max(2, x(pieceLength(piece)));
+    for (const which of ['in', 'out'] as const) {
+      const seconds = which === 'in' ? fades.fadeIn : fades.fadeOut;
+      const blocked = transitionLength(timeline, which === 'in' ? index : index + 1) > 0;
+      if (seconds > 0) {
+        const shade = document.createElement('span');
+        shade.className = `edit-vfade ${which}`;
+        shade.style.width = `${x(seconds)}px`;
+        block.append(shade);
+      }
+      if (blocked || width < 40) continue;
+      const handle = document.createElement('span');
+      handle.className = `edit-fade-handle ${which}`;
+      handle.dataset.fade = which;
+      handle.style[which === 'in' ? 'left' : 'right'] = `${clamp(x(seconds), 10, width / 2) - 6}px`;
+      handle.title = `Drag to fade ${which === 'in' ? 'in from black' : 'out to black'}${seconds > 0 ? ` (${seconds.toFixed(1)} s)` : ''}`;
+      block.append(handle);
+    }
     const label = document.createElement('span');
     label.className = 'edit-label';
     label.textContent = nameOf(piece.path);
@@ -870,11 +917,68 @@ export function createEditView(host: EditHost) {
     return block;
   }
 
+  /** The clip's volume line over its sound, with a dot at each point. */
+  function volumeLine(piece: Piece): SVGSVGElement {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.classList.add('edit-env');
+    svg.dataset.env = piece.id;
+    const width = Math.max(2, x(pieceLength(piece)));
+    const tall = CLIP_WAVE_PX;
+    svg.setAttribute('viewBox', `0 0 ${width} ${tall}`);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    const y = (gain: number) => 2 + (1 - gain) * (tall - 4);
+    const px = (clipTime: number) => x(clipTime - piece.from);
+    const points = piece.volume ?? [];
+    const line = [[0, y(volumeAt(points, piece.from))], ...points.filter(p => p.at > piece.from && p.at < piece.to).map(p => [px(p.at), y(p.gain)]), [width, y(volumeAt(points, piece.to))]];
+    const path = document.createElementNS(ns, 'polyline');
+    path.setAttribute('points', line.map(([a, b]) => `${a.toFixed(1)},${b.toFixed(1)}`).join(' '));
+    svg.append(path);
+    points.forEach((p, k) => {
+      if (p.at < piece.from || p.at > piece.to) return;
+      const dot = document.createElementNS(ns, 'circle');
+      dot.setAttribute('cx', px(p.at).toFixed(1));
+      dot.setAttribute('cy', y(p.gain).toFixed(1));
+      dot.setAttribute('r', '4');
+      dot.dataset.point = String(k);
+      svg.append(dot);
+    });
+    return svg;
+  }
+
+  /** Where a pointer is on a piece's volume line: the moment in the clip and the level. */
+  function onLine(piece: Piece, event: PointerEvent): VolumePoint & { block: DOMRect } {
+    const block = $('edit-lanes').querySelector<HTMLElement>(`.edit-piece[data-id="${piece.id}"] .edit-env`)!.getBoundingClientRect();
+    return {
+      at: clamp(piece.from + (event.clientX - block.left) / pps, piece.from, piece.to),
+      gain: clamp(1 - (event.clientY - block.top - 2) / (block.height - 4), 0, 1),
+      block,
+    };
+  }
+
+  /** The point near the pointer, if any. */
+  function pointNear(piece: Piece, event: PointerEvent): number {
+    const { block } = onLine(piece, event);
+    const points = piece.volume ?? [];
+    let best = -1;
+    let bestDistance = POINT_GRAB_PX;
+    points.forEach((p, k) => {
+      const dx = block.left + x(p.at - piece.from) - event.clientX;
+      const dy = block.top + 2 + (1 - p.gain) * (block.height - 4) - event.clientY;
+      const distance = Math.hypot(dx, dy);
+      if (distance <= bestDistance) {
+        best = k;
+        bestDistance = distance;
+      }
+    });
+    return best;
+  }
+
   /** As many frames as fit along a piece, each the one from that moment in the clip. */
   function thumbnails(piece: Piece, strip: { url: string; frames: number; aspect: number }, clipLength: number): HTMLElement {
     const row = document.createElement('div');
     row.className = 'edit-thumbs';
-    const tall = 82;
+    const tall = 94;
     const wide = tall * strip.aspect;
     const across = Math.max(2, x(pieceLength(piece)));
     const count = Math.min(200, Math.ceil(across / wide));
@@ -1083,6 +1187,7 @@ export function createEditView(host: EditHost) {
     if (title) renderTitlePanel(title);
     if (piece) {
       $('edit-piece-name').textContent = nameOf(piece.path);
+      renderPieceSound(piece);
       renderFramingPanel(piece);
       $('edit-piece-range').textContent = `Uses ${host.clock(piece.from, true)} to ${host.clock(piece.to, true)} of the clip, ${host.clock(pieceLength(piece), true)} long.`;
     }
@@ -1114,6 +1219,26 @@ export function createEditView(host: EditHost) {
     $('edit-cut-note').textContent = piece.transition && real < piece.transition.duration - 1e-3
       ? `Held to ${real.toFixed(1)} s, as a transition can take at most half of the shorter piece.`
       : piece.transition ? 'The two pieces overlap by this much, so the video gets shorter by the same amount.' : 'A straight cut from one piece to the next.';
+  }
+
+  function renderPieceSound(piece: Piece): void {
+    const index = timeline.pieces.indexOf(piece);
+    const fades = pieceFades(timeline, index);
+    const put = (id: string, value: number, blocked: boolean) => {
+      const input = $<HTMLInputElement>(id);
+      if (document.activeElement !== input) input.value = String(Number(value.toFixed(1)));
+      input.disabled = blocked;
+    };
+    const intoBlocked = transitionLength(timeline, index) > 0;
+    const outBlocked = transitionLength(timeline, index + 1) > 0;
+    put('edit-piece-fade-in', fades.fadeIn, intoBlocked);
+    put('edit-piece-fade-out', fades.fadeOut, outBlocked);
+    $('edit-piece-fade-note').textContent = intoBlocked || outBlocked
+      ? `The ${intoBlocked && outBlocked ? 'start and end have' : intoBlocked ? 'start has' : 'end has'} a transition, which takes the place of a fade there.`
+      : 'The picture fades from and to black, dials too, and the sound with it. Titles stay on top.';
+    const count = piece.volume?.length ?? 0;
+    $('edit-piece-volume-note').textContent = count ? `${count} volume point${count === 1 ? '' : 's'}.` : 'As filmed.';
+    $<HTMLButtonElement>('edit-piece-volume-clear').disabled = count === 0;
   }
 
   function renderFramingPanel(piece: Piece): void {
@@ -1204,6 +1329,44 @@ export function createEditView(host: EditHost) {
     const hit = pieceAt(event.target);
     const lanes = $('edit-lanes');
     lanes.setPointerCapture(event.pointerId);
+    // A fade handle at the top of a piece: drag it in for a longer fade.
+    const fadeHandle = (event.target as HTMLElement).closest<HTMLElement>('.edit-fade-handle');
+    if (fadeHandle && hit) {
+      selected = hit.block.dataset.id!;
+      drag = { kind: 'fade', id: selected, which: fadeHandle.dataset.fade as 'in' | 'out', base: timeline };
+      render();
+      return;
+    }
+    // The volume line of the selected piece: grab a point to move it, double-click one to remove it, or click to add one.
+    const envelope = (event.target as Element).closest?.('.edit-env') as SVGElement | null;
+    const lined = envelope && timeline.pieces.find(p => p.id === envelope.dataset.env);
+    if (lined && lined.id === selected) {
+      const near = pointNear(lined, event);
+      const points = [...(lined.volume ?? [])];
+      // Pointer events don't count clicks, so a second click on the same point soon after is a double-click.
+      const again = near >= 0 && lastPointClick?.id === lined.id && lastPointClick.index === near && performance.now() - lastPointClick.when < DOUBLE_CLICK_MS;
+      lastPointClick = near >= 0 ? { id: lined.id, index: near, when: performance.now() } : null;
+      if (again) {
+        lastPointClick = null;
+        points.splice(near, 1);
+        commit(setVolumePoints(timeline, lined.id, points));
+        host.status('Removed the volume point.');
+        return;
+      }
+      let index = near;
+      const base = timeline;
+      if (index < 0) {
+        const at = onLine(lined, event);
+        points.push({ at: at.at, gain: at.gain });
+        points.sort((a, b) => a.at - b.at);
+        index = points.findIndex(p => p.at === at.at && p.gain === at.gain);
+        timeline = setVolumePoints(timeline, lined.id, points);
+        render();
+      }
+      drag = { kind: 'volume', id: lined.id, index, base };
+      showLevel(timeline.pieces.find(p => p.id === lined.id)!.volume![index]);
+      return;
+    }
     // Dragging along the ruler zooms, keeping the moment you grabbed under the pointer. A click moves the playhead.
     if ((event.target as HTMLElement).closest('#edit-ruler')) {
       drag = { kind: 'zoom', startX: event.clientX, startPps: pps, anchor: timeAtX(event.clientX), moved: false };
@@ -1245,11 +1408,41 @@ export function createEditView(host: EditHost) {
   function onPointerMove(event: PointerEvent): void {
     if (!drag) {
       const hit = pieceAt(event.target);
-      $('edit-lanes').style.cursor = hit?.edge ? 'ew-resize' : '';
+      const envelope = (event.target as Element).closest?.('.edit-env') as SVGElement | null;
+      const lined = envelope && envelope.dataset.env === selected ? timeline.pieces.find(p => p.id === selected) : null;
+      $('edit-lanes').style.cursor = hit?.edge || (event.target as HTMLElement).closest?.('.edit-fade-handle') ? 'ew-resize'
+        : lined ? (pointNear(lined, event) >= 0 ? 'move' : 'copy') : '';
       return;
     }
     if (drag.kind === 'seek') {
       seek(timeAtX(event.clientX));
+      return;
+    }
+    if (drag.kind === 'fade') {
+      const fading = drag.id;
+      const piece = drag.base.pieces.find(p => p.id === fading)!;
+      const block = $('edit-lanes').querySelector<HTMLElement>(`.edit-piece[data-id="${fading}"]`)!.getBoundingClientRect();
+      const seconds = Math.max(0, (drag.which === 'in' ? event.clientX - block.left : block.right - event.clientX) / pps);
+      const snapped = seconds < 6 / pps ? 0 : Math.round(seconds * 10) / 10;
+      timeline = setPieceFades(drag.base, fading, drag.which === 'in' ? { fadeIn: snapped } : { fadeOut: snapped });
+      host.status(snapped > 0 ? `Fade ${drag.which} of ${snapped.toFixed(1)} s on ${nameOf(piece.path)}.` : `No fade ${drag.which}.`);
+      render();
+      void showFrame();
+      return;
+    }
+    if (drag.kind === 'volume') {
+      const id = drag.id;
+      const piece = timeline.pieces.find(p => p.id === id)!;
+      const points = [...(piece.volume ?? [])];
+      const k = drag.index;
+      const at = onLine(piece, event);
+      // A point stays between its neighbours, so the line never doubles back.
+      const low = k > 0 ? points[k - 1].at + 0.01 : piece.from;
+      const high = k < points.length - 1 ? points[k + 1].at - 0.01 : piece.to;
+      points[k] = { at: clamp(at.at, low, Math.max(low, high)), gain: Math.round(at.gain * 100) / 100 };
+      timeline = setVolumePoints(timeline, id, points);
+      showLevel(points[k]);
+      render();
       return;
     }
     if (drag.kind === 'zoom') {
@@ -1316,6 +1509,12 @@ export function createEditView(host: EditHost) {
     }
   }
 
+  let lastPointClick: { id: string; index: number; when: number } | null = null;
+
+  function showLevel(point: VolumePoint): void {
+    host.status(`Volume ${Math.round(point.gain * 100)}% at ${host.clock(point.at, true)} in the clip. Double-click a point to remove it.`);
+  }
+
   /** Music starting close to a cut or the start snaps to it, which is usually what's wanted. */
   function snapToCut(start: number): number {
     const snap = 8 / pps;
@@ -1333,6 +1532,11 @@ export function createEditView(host: EditHost) {
       return;
     }
     if (!finished || finished.kind === 'seek' || finished.kind === 'zoom') return;
+    if (finished.kind === 'volume' || finished.kind === 'fade') {
+      if (timeline !== finished.base) commit(timeline, finished.base);
+      else render();
+      return;
+    }
     if (finished.kind === 'piece-move') {
       const index = dropIndex;
       dropIndex = null;
@@ -1425,6 +1629,17 @@ export function createEditView(host: EditHost) {
   $('edit-start').addEventListener('click', () => seek(0));
   for (const done of document.querySelectorAll('#edit-inspector .edit-done')) done.addEventListener('click', deselect);
   $('edit-title-copy').addEventListener('click', copyTitle);
+  for (const which of ['in', 'out'] as const) {
+    const input = $<HTMLInputElement>(`edit-piece-fade-${which}`);
+    input.addEventListener('change', () => {
+      if (!selected) return;
+      const value = Math.max(0, Number(input.value) || 0);
+      commit(setPieceFades(timeline, selected, which === 'in' ? { fadeIn: value } : { fadeOut: value }));
+    });
+  }
+  $('edit-piece-volume-clear').addEventListener('click', () => {
+    if (selected) commit(setVolumePoints(timeline, selected, []));
+  });
   $('edit-title-duplicate').addEventListener('click', duplicateTitle);
   $('edit-paste-title').addEventListener('click', () => pasteTitleAt(time));
   $('edit-forward').addEventListener('click', () => frameStep(1));

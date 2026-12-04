@@ -9,7 +9,8 @@ import { createCompareView, type CompareApi, type SourceItem } from './compare-v
 import { createEditor } from './editor.ts';
 import { createEditView } from './edit-view.ts';
 import { createExportView, type Cut, type VideoPlan } from './export-view.ts';
-import { EMPTY_TIMELINE, duration, sections, type Timeline } from '../../edit/timeline.ts';
+import { EMPTY_TIMELINE, duration, pieceFades, sections, type Timeline } from '../../edit/timeline.ts';
+import { pieceFadeFilter, pieceSoundFilter } from '../../edit/mix.ts';
 import { titlesDuring, type TitleStyle } from '../../edit/titles.ts';
 import type { ClipSensors } from '../../devices/types.ts';
 import { allDials } from '../../activities/showcase.ts';
@@ -548,10 +549,17 @@ const exportView = createExportView({
         const titles = titlesDuring(edit.titles, s.start, s.start + length);
         // A slow zoom runs across the whole piece, so each stretch says where in the piece it starts.
         const framed = (p: typeof piece, from: number) => (p.framing ? { framing: p.framing, framingOffset: from - p.from, framingLength: p.to - p.from } : {});
-        if (s.kind === 'piece') return { ...videoItem(piece.path, { from: s.from, to: s.to }), ...framed(piece, s.from), titles };
+        if (s.kind === 'piece') {
+          // A piece's own fades only fall at ends without a transition, so they're always this stretch's ends.
+          const { fadeIn, fadeOut } = pieceFades(edit, s.index);
+          return {
+            ...videoItem(piece.path, { from: s.from, to: s.to }), ...framed(piece, s.from), titles,
+            fade: pieceFadeFilter(length, fadeIn, fadeOut), sound: pieceSoundFilter(piece.volume, s.from, length, fadeIn, fadeOut),
+          };
+        }
         const before = edit.pieces[s.index - 1];
-        const previous = { ...videoItem(before.path, { from: before.to - length, to: before.to }), ...framed(before, before.to - length) };
-        return { ...videoItem(piece.path, { from: piece.from, to: piece.from + length }), ...framed(piece, piece.from), titles, transition: { kind: s.transition, previous } };
+        const previous = { ...videoItem(before.path, { from: before.to - length, to: before.to }), ...framed(before, before.to - length), sound: pieceSoundFilter(before.volume, before.to - length, length) };
+        return { ...videoItem(piece.path, { from: piece.from, to: piece.from + length }), ...framed(piece, piece.from), titles, sound: pieceSoundFilter(piece.volume, piece.from, length), transition: { kind: s.transition, previous } };
       });
     }
     const list = clipsForTrack().length ? clipsForTrack() : folderClips;

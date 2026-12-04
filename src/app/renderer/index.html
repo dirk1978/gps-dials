@@ -181,6 +181,17 @@
           <p id="edit-piece-name" class="edit-name"></p>
           <p id="edit-piece-range" class="hint"></p>
           <p class="hint">Drag either end on the timeline to trim it. The player shows the frame where the cut falls, and the gap closes up by itself.</p>
+          <h3>Fades</h3>
+          <div class="export-pair">
+            <label>Fade in (s) <input id="edit-piece-fade-in" type="number" min="0" step="0.5"></label>
+            <label>Fade out (s) <input id="edit-piece-fade-out" type="number" min="0" step="0.5"></label>
+          </div>
+          <p id="edit-piece-fade-note" class="hint"></p>
+          <p class="hint">Or drag the round handles at the top corners of the clip on the timeline.</p>
+          <h3>Sound</h3>
+          <p class="hint">Click the green sound strip along the bottom of this clip to add a volume point, and drag points up or down to fade the sound or quieten loud bits. Double-click a point to remove it.</p>
+          <p id="edit-piece-volume-note" class="hint"></p>
+          <button id="edit-piece-volume-clear">Back to the sound as filmed</button>
           <h3>Framing</h3>
           <label class="edit-slider">Zoom <span id="edit-frame-zoom-value"></span><input id="edit-frame-zoom" type="range" min="100" max="400" step="1"></label>
           <div class="export-pair">

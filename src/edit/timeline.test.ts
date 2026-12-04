@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { audibleMusic, duckExpression, mixArgs } from './mix.ts';
+import { audibleMusic, duckExpression, mixArgs, pieceFadeFilter, pieceSoundFilter, volumeExpression } from './mix.ts';
 import {
   EMPTY_TIMELINE, MIN_PIECE_S, addMusic, addPieces, changeMusic, duration, locate, movePiece, musicGain, normaliseTimeline,
-  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, pasteTitle, blendAt, sections, setTransition, transitionLength, addVoice, duckGain, DUCK_RAMP_S, setFraming, viewAt, endFade,
+  pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, pasteTitle, pieceFades, fadeGain, volumeAt, setPieceFades, setVolumePoints, blendAt, sections, setTransition, transitionLength, addVoice, duckGain, DUCK_RAMP_S, setFraming, viewAt, endFade,
 } from './timeline.ts';
 
 const three = (): Timeline => addPieces(EMPTY_TIMELINE, [
@@ -24,6 +24,62 @@ test('a pasted title is a separate copy at the new time', () => {
   assert.notEqual(pasted.style, copy.style, 'changing the copy\'s look leaves the first alone');
   assert.deepEqual(pasted.style, copy.style);
   assert.equal(pasteTitle(t, copy, -3).titles[2].start, 0);
+});
+
+test('a piece fades in and out, but not at an end with a transition', () => {
+  let t = three();
+  const [a, b] = t.pieces;
+  t = setPieceFades(t, a.id, { fadeIn: 2, fadeOut: 3 });
+  assert.deepEqual(pieceFades(t, 0), { fadeIn: 2, fadeOut: 3 });
+  assert.equal(fadeGain(t.pieces[0], pieceFades(t, 0), 1), 0.5);
+  assert.equal(fadeGain(t.pieces[0], pieceFades(t, 0), 5), 1);
+  assert.equal(fadeGain(t.pieces[0], pieceFades(t, 0), 9), 1 / 3);
+  t = setTransition(t, b.id, { kind: 'fade', duration: 1 });
+  assert.deepEqual(pieceFades(t, 0), { fadeIn: 2, fadeOut: 0 }, 'the transition takes the end out');
+  t = setPieceFades(t, a.id, { fadeIn: 0 });
+  assert.equal(t.pieces[0].fadeIn, undefined);
+  // Long fades are held so the two fit in the piece.
+  t = three();
+  t = setPieceFades(t, t.pieces[0].id, { fadeIn: 8, fadeOut: 8 });
+  assert.deepEqual(pieceFades(t, 0), { fadeIn: 8, fadeOut: 2 });
+});
+
+test('splitting keeps the fade in on the first half and the fade out on the second', () => {
+  let t = three();
+  t = setPieceFades(t, t.pieces[0].id, { fadeIn: 1, fadeOut: 2 });
+  t = setVolumePoints(t, t.pieces[0].id, [{ at: 4, gain: 0.5 }]);
+  t = splitAt(t, 5);
+  assert.deepEqual([t.pieces[0].fadeIn, t.pieces[0].fadeOut], [1, undefined]);
+  assert.deepEqual([t.pieces[1].fadeIn, t.pieces[1].fadeOut], [undefined, 2]);
+  assert.deepEqual(t.pieces[1].volume, [{ at: 4, gain: 0.5 }]);
+});
+
+test('the volume line runs straight between its points', () => {
+  const points = [{ at: 2, gain: 1 }, { at: 4, gain: 0 }, { at: 6, gain: 0.5 }];
+  assert.equal(volumeAt(undefined, 3), 1);
+  assert.equal(volumeAt(points, 0), 1);
+  assert.equal(volumeAt(points, 3), 0.5);
+  assert.equal(volumeAt(points, 5), 0.25);
+  assert.equal(volumeAt(points, 9), 0.5);
+  let t = setVolumePoints(three(), three().pieces[0].id, []);
+  const id = t.pieces[0].id;
+  t = setVolumePoints(t, id, [{ at: 6, gain: 2 }, { at: 1, gain: -1 }]);
+  assert.deepEqual(t.pieces[0].volume, [{ at: 1, gain: 0 }, { at: 6, gain: 1 }], 'sorted and held between silent and as filmed');
+  assert.equal(setVolumePoints(t, id, []).pieces[0].volume, undefined);
+  assert.deepEqual(normaliseTimeline(JSON.parse(JSON.stringify(t))).pieces[0].volume, t.pieces[0].volume);
+});
+
+test('the export follows the same volume line and fades', () => {
+  const points = [{ at: 2, gain: 1 }, { at: 4, gain: 0 }, { at: 6, gain: 0.5 }];
+  // Worked out the way ffmpeg would, for a stretch starting 1 s into the clip.
+  const expr = volumeExpression(points, 1);
+  const run = (t: number) => Function('t', 'lt', 'if_', `return ${expr.replaceAll('if(', 'if_(')}`)(t, (a: number, b: number) => (a < b ? 1 : 0), (c: number, a: number, b: number) => (c ? a : b));
+  for (const clip of [0.5, 1.5, 3, 5, 7]) assert.ok(Math.abs(run(clip - 1) - volumeAt(points, clip)) < 1e-9, `at ${clip} s`);
+  assert.equal(pieceSoundFilter(undefined, 0, 10), null);
+  assert.equal(pieceSoundFilter(undefined, 0, 10, 2, 3), 'afade=t=in:st=0:d=2,afade=t=out:st=7:d=3');
+  assert.match(pieceSoundFilter(points, 1, 10)!, /^volume='if\(lt\(\(t\+1\),2\),1,.*':eval=frame$/);
+  assert.equal(pieceFadeFilter(10, 0, 4), 'fade=t=out:st=6:d=4');
+  assert.equal(pieceFadeFilter(10), null);
 });
 
 test('pieces play back to back', () => {

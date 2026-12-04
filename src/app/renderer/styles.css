@@ -582,8 +582,8 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 .edit-ruler { position: relative; height: 22px; border-bottom: 1px solid var(--line); cursor: ew-resize; }
 .edit-tick { position: absolute; top: 0; bottom: 0; padding: 3px 0 0 4px; border-left: 1px solid var(--line); color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .edit-lane { position: relative; margin-top: 6px; background: rgba(255, 255, 255, 0.03); }
-.edit-lane.video { height: 84px; }
-.edit-piece { padding-bottom: 28px; }
+.edit-lane.video { height: 96px; }
+.edit-lane .edit-piece { padding-bottom: 40px; }
 .edit-lane.music { height: 40px; }
 .edit-lane.titles { height: 30px; margin-top: 4px; }
 .edit-lane.voice { height: 34px; }
@@ -628,7 +628,17 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 .edit-thumbs { position: absolute; inset: 0; display: flex; overflow: hidden; border-radius: inherit; opacity: 0.85; pointer-events: none; }
 .edit-thumbs span { flex: none; height: 100%; background-repeat: no-repeat; }
 .edit-wave { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
-.edit-wave.clip { top: auto; bottom: 0; height: 24px; background: rgba(13, 17, 27, 0.6); }
+.edit-wave.clip { top: auto; bottom: 0; height: 36px; background: rgba(13, 17, 27, 0.6); }
+.edit-env { position: absolute; left: 0; bottom: 0; width: 100%; height: 36px; overflow: visible; pointer-events: none; z-index: 1; }
+.edit-env polyline { fill: none; stroke: #ffd166; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.edit-env circle { fill: #ffd166; stroke: #0d111b; stroke-width: 1; vector-effect: non-scaling-stroke; display: none; }
+.edit-piece.selected .edit-env { pointer-events: all; cursor: copy; }
+.edit-piece.selected .edit-env circle { display: inline; }
+.edit-vfade { position: absolute; top: 0; bottom: 0; pointer-events: none; z-index: 1; }
+.edit-vfade.in { left: 0; background: linear-gradient(to right, rgba(0, 0, 0, 0.9), transparent); }
+.edit-vfade.out { right: 0; background: linear-gradient(to left, rgba(0, 0, 0, 0.9), transparent); }
+.edit-fade-handle { position: absolute; top: 3px; width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 2px solid #0d111b; cursor: ew-resize; z-index: 3; opacity: 0; transition: opacity 0.12s; }
+.edit-piece:hover .edit-fade-handle, .edit-piece.selected .edit-fade-handle { opacity: 0.9; }
 .edit-piece .edit-label, .edit-piece .edit-length, .edit-music .edit-label { padding: 0 4px; border-radius: 4px; background: rgba(13, 17, 27, 0.6); justify-self: start; }
 .edit-piece.waiting { background-image: repeating-linear-gradient(135deg, transparent 0 8px, rgba(0, 0, 0, 0.25) 8px 16px), linear-gradient(180deg, hsl(var(--hue) 30% 32%), hsl(var(--hue) 30% 22%)); }
 .edit-piece.dragging { opacity: 0.45; }

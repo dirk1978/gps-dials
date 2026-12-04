@@ -42,6 +42,12 @@ export interface Framing {
 export const WHOLE_FRAME: View = { zoom: 1, x: 0.5, y: 0.5 };
 export const MAX_ZOOM = 4;
 
+/** How loud a clip's own sound is at one moment in the clip: `at` in seconds of the clip, `gain` from 0 (silent) to 1 (as filmed). */
+export interface VolumePoint {
+  at: number;
+  gain: number;
+}
+
 /** A stretch of one clip. The same clip can appear many times, cut into pieces. */
 export interface Piece {
   id: string;
@@ -53,6 +59,79 @@ export interface Piece {
   transition?: Transition;
   /** Cropped in, and maybe moving. None shows the whole frame. */
   framing?: Framing;
+  /** Seconds the picture and sound take to come up from black and silence, and to go back down at the end. */
+  fadeIn?: number;
+  fadeOut?: number;
+  /** The clip's sound drawn up and down, in clip time so the points stay with the moments they belong to. None is as filmed. */
+  volume?: VolumePoint[];
+}
+
+/**
+ * How long a piece's own fades really last. An end with a transition doesn't fade, as the
+ * transition already takes it in or out, and the two fades together fit in the piece.
+ */
+export function pieceFades(t: Timeline, index: number): { fadeIn: number; fadeOut: number } {
+  const piece = t.pieces[index];
+  if (!piece) return { fadeIn: 0, fadeOut: 0 };
+  const length = pieceLength(piece);
+  const fadeIn = transitionLength(t, index) > 0 ? 0 : clamp(piece.fadeIn ?? 0, 0, length);
+  const fadeOut = transitionLength(t, index + 1) > 0 ? 0 : clamp(piece.fadeOut ?? 0, 0, length - fadeIn);
+  return { fadeIn, fadeOut };
+}
+
+/** How far up from black, and from silence, a piece is at a point in its clip, from 0 to 1. */
+export function fadeGain(piece: Piece, fades: { fadeIn: number; fadeOut: number }, clipTime: number): number {
+  let gain = 1;
+  if (fades.fadeIn > 0) gain *= clamp((clipTime - piece.from) / fades.fadeIn, 0, 1);
+  if (fades.fadeOut > 0) gain *= clamp((piece.to - clipTime) / fades.fadeOut, 0, 1);
+  return gain;
+}
+
+/** The volume at a point in the clip, straight lines between the points, and level before the first and after the last. */
+export function volumeAt(points: VolumePoint[] | undefined, clipTime: number): number {
+  if (!points?.length) return 1;
+  if (clipTime <= points[0].at) return points[0].gain;
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = [points[i - 1], points[i]];
+    if (clipTime <= b.at) return b.at - a.at < 1e-9 ? b.gain : a.gain + ((b.gain - a.gain) * (clipTime - a.at)) / (b.at - a.at);
+  }
+  return points.at(-1)!.gain;
+}
+
+const tidyPoints = (points: VolumePoint[]) => points
+  .filter(p => Number.isFinite(p?.at) && Number.isFinite(p?.gain))
+  .map(p => ({ at: Math.max(0, p.at), gain: clamp(p.gain, 0, 1) }))
+  .sort((a, b) => a.at - b.at);
+
+/** Sets a piece's fades. Zero or less is no fade. */
+export function setPieceFades(t: Timeline, id: string, fades: { fadeIn?: number; fadeOut?: number }): Timeline {
+  return {
+    ...t,
+    pieces: t.pieces.map(p => {
+      if (p.id !== id) return p;
+      const next: Piece = { ...p, ...fades };
+      const length = pieceLength(next);
+      for (const key of ['fadeIn', 'fadeOut'] as const) {
+        const value = Number(next[key]);
+        if (Number.isFinite(value) && value > 0) next[key] = clamp(value, 0, length);
+        else delete next[key];
+      }
+      return next;
+    }),
+  };
+}
+
+/** Sets a piece's volume points, in order. None at all is the sound as filmed. */
+export function setVolumePoints(t: Timeline, id: string, points: VolumePoint[]): Timeline {
+  return {
+    ...t,
+    pieces: t.pieces.map(p => {
+      if (p.id !== id) return p;
+      const { volume: _old, ...rest } = p;
+      const tidy = tidyPoints(points);
+      return tidy.length ? { ...rest, volume: tidy } : rest;
+    }),
+  };
 }
 
 const tidyView = (v: Partial<View> | undefined): View => ({
@@ -244,8 +323,9 @@ export function splitAt(t: Timeline, time: number): Timeline {
   if (clipTime - piece.from < MIN_PIECE_S || piece.to - clipTime < MIN_PIECE_S) return t;
   const pieces = [...t.pieces];
   // The new second half starts with a straight cut, as the cut is new.
-  const { transition: _kept, ...after } = piece;
-  pieces.splice(index, 1, { ...piece, to: clipTime }, { ...after, id: newId('p'), from: clipTime });
+  const { transition: _kept, fadeIn: _in, ...after } = piece;
+  const { fadeOut: _out, ...before } = piece;
+  pieces.splice(index, 1, { ...before, to: clipTime }, { ...after, id: newId('p'), from: clipTime });
   return { ...t, pieces };
 }
 
@@ -402,7 +482,12 @@ export function normaliseTimeline(raw: unknown): Timeline {
       const piece: Piece = { id: String(p.id || newId('p')), path: p.path, from: Math.max(0, p.from), to: p.to };
       const known = TRANSITIONS.some(x => x.kind === p.transition?.kind);
       const withTransition = known && finite(p.transition?.duration) ? { ...piece, transition: { kind: p.transition!.kind, duration: Math.max(0, p.transition!.duration) } } : piece;
-      return p.framing?.start ? { ...withTransition, framing: p.framing.end ? { start: tidyView(p.framing.start), end: tidyView(p.framing.end) } : { start: tidyView(p.framing.start) } } : withTransition;
+      const framed: Piece = p.framing?.start ? { ...withTransition, framing: p.framing.end ? { start: tidyView(p.framing.start), end: tidyView(p.framing.end) } : { start: tidyView(p.framing.start) } } : withTransition;
+      if (finite(p.fadeIn) && p.fadeIn > 0) framed.fadeIn = p.fadeIn;
+      if (finite(p.fadeOut) && p.fadeOut > 0) framed.fadeOut = p.fadeOut;
+      const points = Array.isArray(p.volume) ? tidyPoints(p.volume) : [];
+      if (points.length) framed.volume = points;
+      return framed;
     });
   const audio = (items: unknown, prefix: string, volume: number) => (Array.isArray(items) ? items as Partial<MusicItem>[] : [])
     .filter(m => m && typeof m.path === 'string' && finite(m.duration) && m.duration > 0)

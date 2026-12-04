@@ -29,6 +29,10 @@ export interface Source {
   framing?: { start: { zoom: number; x: number; y: number }; end?: { zoom: number; x: number; y: number } };
   framingOffset?: number;
   framingLength?: number;
+  /** ffmpeg audio filters for this stretch's sound, such as its volume line and fades, from the Edit tab. */
+  sound?: string | null;
+  /** ffmpeg video filters fading this stretch's picture, dials and all, from or to black. Titles stay on top. */
+  fade?: string | null;
 }
 
 export interface VideoJob extends Source {
@@ -117,6 +121,10 @@ export async function renderVideo(job: VideoJob, onProgress: (fraction: number) 
     chains.push(pictureChain(s, dials, s === 0 ? 'incoming' : 'outgoing', size, fps, rotation, settings.cropX, settings.cropY, framing));
   }
   let shown = '[incoming]';
+  if (job.fade && !job.transition) {
+    chains.push(`[incoming]${job.fade}[faded]`);
+    shown = '[faded]';
+  }
   if (job.transition) {
     chains.push(`[outgoing][incoming]xfade=transition=${job.transition.kind}:duration=${duration}:offset=0,format=yuv420p[mixed]`);
     shown = '[mixed]';
@@ -152,8 +160,12 @@ export async function renderVideo(job: VideoJob, onProgress: (fraction: number) 
       return next++;
     });
     const label = (s: number) => (silent[s] != null ? `[${silent[s]}:a]` : `[${s}:a:0]`);
+    const shaped = (s: number) => (sources[s].sound ? `,${sources[s].sound}` : '');
     if (job.transition) {
-      chains.push(`${label(1)}${SAME_SOUND}[a0];${label(0)}${SAME_SOUND}[a1];[a0][a1]acrossfade=d=${duration}[aout]`);
+      chains.push(`${label(1)}${SAME_SOUND}${shaped(1)}[a0];${label(0)}${SAME_SOUND}${shaped(0)}[a1];[a0][a1]acrossfade=d=${duration}[aout]`);
+      audio.push('-map', '[aout]', ...AUDIO_ARGS);
+    } else if (job.sound) {
+      chains.push(`${label(0)}${SAME_SOUND},${job.sound}[aout]`);
       audio.push('-map', '[aout]', ...AUDIO_ARGS);
     } else {
       audio.push('-map', silent[0] != null ? `${silent[0]}:a` : '0:a:0', ...AUDIO_ARGS);
