@@ -661,6 +661,8 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 .edit-thumbs span { flex: none; height: 100%; background-repeat: no-repeat; }
 .edit-wave { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
 .edit-wave.clip { top: auto; bottom: 0; height: 36px; background: rgba(13, 17, 27, 0.6); }
+.edit-wave.tiled { display: flex; }
+.edit-wave.tiled > canvas { flex: none; height: 100%; display: block; }
 .edit-env { position: absolute; left: 0; bottom: 0; width: 100%; height: 36px; overflow: visible; pointer-events: none; z-index: 1; }
 .edit-env polyline { fill: none; stroke: #ffd166; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .edit-env circle { fill: #ffd166; stroke: #0d111b; stroke-width: 1; vector-effect: non-scaling-stroke; display: none; }

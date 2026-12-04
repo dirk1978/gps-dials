@@ -78,6 +78,9 @@ const CLIP_WAVE_PX = 36;
 /** How close, in pixels, a click must be to a volume point to grab it rather than add one. */
 const POINT_GRAB_PX = 7;
 const DOUBLE_CLICK_MS = 450;
+/** Widest a single waveform canvas is drawn, and the most pixels a whole waveform gets, however far in you zoom. */
+const WAVE_TILE_PX = 4000;
+const WAVE_MAX_PX = 160000;
 const EDGE_PX = 8;
 const MIN_PPS = 0.5;
 const MAX_PPS = 400;
@@ -147,6 +150,9 @@ export function createEditView(host: EditHost) {
   const logos = new Map<string, HTMLImageElement>();
   const strips = new Map<string, { url: string; frames: number; aspect: number } | null>();
   const waves = new Map<string, number[] | null>();
+  /** Waveforms already drawn, and the redraw of the timeline each was last used in, so one is never put in two places. */
+  const drawnWaves = new Map<string, { row: HTMLElement; used: number }>();
+  let redraws = 0;
 
   /** Asks for a clip's frames once its preview is ready, and shows them when they arrive. */
   function wantStrip(path: string): void {
@@ -1474,21 +1480,40 @@ export function createEditView(host: EditHost) {
 
   /** The sound's shape across the stretch of the file that plays. */
   /** The sound's shape across the stretch of the file that plays: `from` for `length` seconds of a file `fileLength` long. */
-  function waveCanvas(from: number, length: number, fileLength: number, wave: number[], tall: number, className = 'edit-wave', colour = 'rgba(255, 255, 255, 0.45)'): HTMLCanvasElement {
-    const canvas = document.createElement('canvas');
-    canvas.className = className;
-    const across = Math.min(4000, Math.max(2, Math.round(x(length))));
-    canvas.width = across;
-    canvas.height = tall;
-    const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = colour;
-    for (let px = 0; px < across; px++) {
-      const at = from + (px / across) * length;
-      const level = wave[Math.min(wave.length - 1, Math.floor((at / fileLength) * wave.length))] ?? 0;
-      const h = Math.max(1, level * tall);
-      ctx.fillRect(px, (tall - h) / 2, 1, h);
+  /**
+   * A sound's shape, one screen pixel to one drawn pixel however long the sound and however far in
+   * the timeline is zoomed. A canvas can only be so wide, so a long one is drawn as a row of tiles.
+   */
+  function waveCanvas(from: number, length: number, fileLength: number, wave: number[], tall: number, className = 'edit-wave', colour = 'rgba(255, 255, 255, 0.45)'): HTMLElement {
+    const across = Math.min(WAVE_MAX_PX, Math.max(2, Math.round(x(length))));
+    // The timeline is redrawn on every change, so a waveform that hasn't changed is reused rather than drawn again.
+    const key = [from, length, fileLength, wave.length, tall, className, colour, across].join('|');
+    const kept = drawnWaves.get(key);
+    if (kept && kept.used !== redraws) {
+      kept.used = redraws;
+      return kept.row;
     }
-    return canvas;
+    const row = document.createElement('div');
+    row.className = `${className} tiled`;
+    for (let left = 0; left < across; left += WAVE_TILE_PX) {
+      const width = Math.min(WAVE_TILE_PX, across - left);
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = tall;
+      canvas.style.width = `${(width / across) * 100}%`;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = colour;
+      for (let px = 0; px < width; px++) {
+        const at = from + ((left + px) / across) * length;
+        const level = wave[Math.min(wave.length - 1, Math.floor((at / fileLength) * wave.length))] ?? 0;
+        const h = Math.max(1, level * tall);
+        ctx.fillRect(px, (tall - h) / 2, 1, h);
+      }
+      row.append(canvas);
+    }
+    if (drawnWaves.size >= 80) drawnWaves.clear();
+    drawnWaves.set(key, { row, used: redraws });
+    return row;
   }
 
   function musicBlock(m: MusicItem): HTMLElement {
@@ -1554,6 +1579,7 @@ export function createEditView(host: EditHost) {
 
   function render(): void {
     if (!visible) return;
+    redraws += 1;
     const length = duration(timeline);
     const musicEnd = Math.max(0, ...[...timeline.music, ...timeline.voice].map(m => m.start + musicLength(m)), ...timeline.titles.map(t => t.start + t.length), ...timeline.blurs.map(b => b.start + b.length), ...timeline.captions.map(c => c.start + c.length));
     const width = Math.max($('edit-timeline').clientWidth, x(Math.max(length, musicEnd)) + 200);
