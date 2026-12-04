@@ -9,7 +9,7 @@ import { createCompareView, type CompareApi, type SourceItem } from './compare-v
 import { createEditor } from './editor.ts';
 import { createEditView, type EditHost } from './edit-view.ts';
 import { createExportView, type Cut, type VideoPlan } from './export-view.ts';
-import { EMPTY_TIMELINE, duration, musicCredits, pieceFades, sections, type Timeline } from '../../edit/timeline.ts';
+import { EMPTY_TIMELINE, duration, musicCredits, pieceFades, sections, videoLength, type Timeline } from '../../edit/timeline.ts';
 import { pieceFadeFilter, pieceSoundFilter } from '../../edit/mix.ts';
 import { blursDuring } from '../../edit/blur.ts';
 import { captionsDuring, speechSpans } from '../../edit/captions.ts';
@@ -555,7 +555,16 @@ const exportView = createExportView({
     if (pieces.length) {
       // Each piece without the ends it shares with a transition, and each transition, which draws on both pieces.
       const edit = editView.timeline();
-      return sections(edit).map(s => {
+      // Music asked to keep playing after the last clip carries the video on over black.
+      const pictures = videoLength(edit);
+      const tail = duration(edit) - pictures;
+      const shownDuring = (from: number, to: number) => (edit.captionStyle?.show ? captionsDuring(edit.captions ?? [], from, to) : []);
+      const black: VideoItem[] = tail > 0.05 ? [{
+        clip: '', black: true, clipStart: null, from: 0, to: tail, manualRotation: 0, autoRotate: false,
+        titles: titlesDuring(edit.titles, pictures, pictures + tail),
+        ...(shownDuring(pictures, pictures + tail).length ? { captions: shownDuring(pictures, pictures + tail), captionStyle: edit.captionStyle } : {}),
+      }] : [];
+      return [...sections(edit).map(s => {
         const piece = edit.pieces[s.index];
         const length = s.kind === 'piece' ? s.to - s.from : s.length;
         const titles = titlesDuring(edit.titles, s.start, s.start + length);
@@ -575,7 +584,7 @@ const exportView = createExportView({
         const before = edit.pieces[s.index - 1];
         const previous = { ...videoItem(before.path, { from: before.to - length, to: before.to }), ...framed(before, before.to - length), sound: pieceSoundFilter(before.volume, before.to - length, length) };
         return { ...videoItem(piece.path, { from: piece.from, to: piece.from + length }), ...framed(piece, piece.from), titles, blurs, ...captions, sound: pieceSoundFilter(piece.volume, piece.from, length), transition: { kind: s.transition, previous } };
-      });
+      }), ...black];
     }
     const list = clipsForTrack().length ? clipsForTrack() : folderClips;
     return list.flatMap(c => {

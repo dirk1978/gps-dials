@@ -700,6 +700,7 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 .edit-fade { position: absolute; top: 0; bottom: 0; pointer-events: none; }
 .edit-fade.in { left: 0; background: linear-gradient(to top right, rgba(0, 0, 0, 0.45) 50%, transparent 50%); }
 .edit-fade.out { right: 0; background: linear-gradient(to top left, rgba(0, 0, 0, 0.45) 50%, transparent 50%); }
+.edit-tail { position: absolute; top: 4px; bottom: 4px; background: repeating-linear-gradient(135deg, #05070b 0 8px, #0d1119 8px 16px); border: 1px dashed rgba(255, 255, 255, 0.2); border-radius: 6px; color: var(--muted); font-size: 12px; display: flex; align-items: center; padding: 0 8px; overflow: hidden; white-space: nowrap; pointer-events: none; }
 .edit-end { position: absolute; top: -6px; bottom: -6px; width: 0; border-left: 2px dashed rgba(255, 255, 255, 0.25); pointer-events: none; }
 .edit-drop { position: absolute; top: 22px; height: 76px; width: 3px; margin-left: -1px; background: var(--accent); border-radius: 2px; pointer-events: none; z-index: 3; }
 .edit-drop[hidden] { display: none; }

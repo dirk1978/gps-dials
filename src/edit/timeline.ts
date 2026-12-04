@@ -186,6 +186,8 @@ export interface MusicItem {
   fadeOut: number;
   /** For music found in the app's library: who made it and its licence, for the video's credits. */
   credit?: Credit;
+  /** Music that carries on after the last clip, over black, until it ends. Otherwise it fades out with the pictures. */
+  runOn?: boolean;
 }
 
 /** Music collected for the video, waiting to go on the music track: files added and free music downloaded. */
@@ -261,8 +263,15 @@ export function videoLength(t: Timeline): number {
   return t.pieces.reduce((sum, p, i) => sum + pieceLength(p) - transitionLength(t, i), 0);
 }
 
-/** The finished video runs as long as the pictures. Music past the end is cut off. */
-export const duration = videoLength;
+/**
+ * How long the finished video runs: as long as the pictures, or on over black until music that's
+ * been asked to keep playing has finished.
+ */
+export function duration(t: Timeline): number {
+  const pictures = videoLength(t);
+  if (t.pieces.length === 0) return pictures;
+  return Math.max(pictures, ...t.music.filter(m => m.runOn).map(m => m.start + musicLength(m)));
+}
 
 export interface Location {
   index: number;
@@ -617,6 +626,7 @@ export function normaliseTimeline(raw: unknown): Timeline {
       start: finite(m.start) ? m.start : 0, from: finite(m.from) ? m.from : 0, to: finite(m.to) ? m.to : m.duration!,
       volume: finite(m.volume) ? m.volume : volume, fadeIn: finite(m.fadeIn) ? m.fadeIn : 0, fadeOut: finite(m.fadeOut) ? m.fadeOut : 0,
       ...(normaliseCredit(m.credit) ? { credit: normaliseCredit(m.credit) } : {}),
+      ...(m.runOn === true ? { runOn: true } : {}),
     }));
   const music = audio(t.music, 'm', 0.8);
   const voice = audio(t.voice, 'v', 1);

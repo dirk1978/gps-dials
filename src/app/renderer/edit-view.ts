@@ -1,6 +1,6 @@
 import {
   DEFAULT_TRANSITION_S, EMPTY_TIMELINE, TRANSITIONS, addMusic, addPieces, addTitle, addVoice, pasteTitle, addBlur, changeBlur, trimBlur, pieceFades, fadeGain, volumeAt, setPieceFades, setVolumePoints, type VolumePoint, duckGain, blendAt, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
-  MAX_ZOOM, WHOLE_FRAME, pieceLength, pieceStarts, removeItem, setFraming, setTransition, splitAt, transitionLength, trimMusic, trimPiece, trimTitle, viewAt,
+  MAX_ZOOM, WHOLE_FRAME, videoLength, pieceLength, pieceStarts, removeItem, setFraming, setTransition, splitAt, transitionLength, trimMusic, trimPiece, trimTitle, viewAt,
   type Framing, type View, addCaption, changeCaption, trimCaption, setCaptions, setCaptionStyle, newId,
   type MusicItem, type Piece, type Timeline, type TransitionKind, addToBin, removeFromBin, type BinTrack,
 } from '../../edit/timeline.ts';
@@ -353,12 +353,14 @@ export function createEditView(host: EditHost) {
   }
 
   async function showFrame(): Promise<void> {
-    const at = locate(timeline, time);
-    $('edit-empty').hidden = at != null;
+    const at = inTail() ? null : locate(timeline, time);
+    $('edit-empty').hidden = at != null || timeline.pieces.length > 0;
     renderTime();
     clearBlend();
     if (!at) {
       players.forEach(p => { p.classList.remove('showing'); });
+      $('edit-waiting').hidden = true;
+      drawTitles();
       return;
     }
     const blend = blendAt(timeline, time);
@@ -466,7 +468,8 @@ export function createEditView(host: EditHost) {
     const canvas = $<HTMLCanvasElement>('edit-titles');
     const stage = $('edit-stage');
     const player = players[active];
-    const at = locate(timeline, time);
+    // Past the last clip there's only black, but titles and subtitles still show over it.
+    const at = inTail() ? null : locate(timeline, time);
     const preview = at && previews.get(at.piece.path);
     const sideways = (preview?.rotation ?? 0) % 180 !== 0;
     const w = player.videoWidth || 16;
@@ -495,9 +498,9 @@ export function createEditView(host: EditHost) {
     ctx.clearRect(0, 0, width, height);
     dialCtx.clearRect(0, 0, width, height);
     renderBlurs(cssWidth, cssHeight);
-    if (!at) return;
+    if (!at && !inTail()) return;
     // The dials go under the titles, as they do in the export.
-    if ($<HTMLInputElement>('edit-show-dials').checked) {
+    if (at && $<HTMLInputElement>('edit-show-dials').checked) {
       dialCtx.globalAlpha = blendAt(timeline, time) ? 1 : fadeGain(at.piece, pieceFades(timeline, at.index), at.clipTime);
       host.drawDials(dialCtx, width, height, at.piece.path, at.clipTime);
       dialCtx.globalAlpha = 1;
@@ -1144,6 +1147,12 @@ export function createEditView(host: EditHost) {
       renderPreviews();
     }
     if (time >= duration(timeline) - 0.05) time = 0;
+    if (time >= videoLength(timeline) - 0.02) {
+      playing = true;
+      $('edit-play').textContent = 'Pause';
+      playTail();
+      return;
+    }
     const blend = blendAt(timeline, time);
     const at = blend ? blend.from : locate(timeline, time)!;
     if (!load(players[active], at.piece, at.clipTime)) {
@@ -1161,6 +1170,7 @@ export function createEditView(host: EditHost) {
 
   function pause(): void {
     playing = false;
+    tailClock = null;
     clearBlend();
     if (recorder && recorder.state === 'recording') recorder.stop();
     players.forEach(p => p.pause());
@@ -1168,8 +1178,41 @@ export function createEditView(host: EditHost) {
     $('edit-play').textContent = 'Play';
   }
 
+  /** Whether the playhead is in the black after the last clip, where music set to keep playing finishes. */
+  function inTail(): boolean {
+    return time >= videoLength(timeline) && duration(timeline) > videoLength(timeline) + 0.05;
+  }
+
+  /** When the black after the last clip started playing, on the page's clock, or null while the clips play. */
+  let tailClock: number | null = null;
+
+  /** Plays the black after the last clip, timed by the clock, as there's no clip to follow. */
+  function playTail(): void {
+    tailClock = performance.now() - (time - videoLength(timeline)) * 1000;
+    playingIndex = timeline.pieces.length;
+    players.forEach(p => {
+      p.pause();
+      p.classList.remove('showing');
+    });
+    clearBlend();
+    requestAnimationFrame(tick);
+  }
+
   function tick(): void {
     if (!playing) return;
+    if (tailClock != null) {
+      time = Math.min(duration(timeline), videoLength(timeline) + (performance.now() - tailClock) / 1000);
+      if (time >= duration(timeline) - 1e-3) {
+        pause();
+        return;
+      }
+      syncSounds();
+      renderTime();
+      renderPlayhead(true);
+      drawTitles();
+      requestAnimationFrame(tick);
+      return;
+    }
     const piece = timeline.pieces[playingIndex];
     const player = players[active];
     if (!piece) {
@@ -1193,7 +1236,12 @@ export function createEditView(host: EditHost) {
     const next = timeline.pieces[playingIndex + 1];
     const current = players[active];
     if (!next) {
-      time = duration(timeline);
+      time = videoLength(timeline);
+      if (duration(timeline) > time + 0.05) {
+        current.pause();
+        playTail();
+        return;
+      }
       pause();
       return;
     }
@@ -1681,7 +1729,17 @@ export function createEditView(host: EditHost) {
     const end = document.createElement('div');
     end.className = 'edit-end';
     end.style.left = `${x(length)}px`;
-    end.title = 'The video ends here. Music still playing fades out with it.';
+    end.title = 'The video ends here. Music still playing fades out with it, unless you\'ve asked it to keep playing.';
+    const pictures = videoLength(timeline);
+    if (length > pictures + 0.05) {
+      const tail = document.createElement('div');
+      tail.className = 'edit-tail';
+      tail.style.left = `${x(pictures)}px`;
+      tail.style.width = `${x(length - pictures)}px`;
+      tail.textContent = 'Black while the music plays on';
+      tail.title = `${host.clock(length - pictures, true)} of black after the last clip, while music set to keep playing finishes. Titles still show over it.`;
+      $('edit-video-lane').append(tail);
+    }
     $('edit-music-lane').replaceChildren(musicHint, ...timeline.music.map(musicBlock), end);
     $('edit-voice-lane').replaceChildren(voiceHint, ...timeline.voice.map(v => {
       const block = musicBlock(v);
@@ -1913,6 +1971,8 @@ export function createEditView(host: EditHost) {
           ? 'The licence asks for this credit. It\'s saved in a text file beside the video when you export, ready to paste into the description.'
           : 'No credit is needed, but it\'s saved beside the export anyway, as a thank you to the artist.';
       }
+      $('edit-music-run-on-row').hidden = Boolean(voice);
+      $<HTMLInputElement>('edit-music-run-on').checked = music.runOn === true;
       $('edit-music-duck-row').hidden = Boolean(voice);
       $<HTMLInputElement>('edit-music-duck-speech').checked = timeline.duckSpeech;
       $('edit-music-duck-note').hidden = Boolean(voice);
@@ -2632,6 +2692,15 @@ export function createEditView(host: EditHost) {
   };
   $('edit-duck-speech').addEventListener('change', event => void duckSpeech(event));
   $('edit-music-duck-speech').addEventListener('change', event => void duckSpeech(event));
+  $('edit-music-run-on').addEventListener('change', event => {
+    if (!selected) return;
+    const on = (event.target as HTMLInputElement).checked;
+    commit(changeMusic(timeline, selected, { runOn: on }));
+    const music = timeline.music.find(m => m.id === selected);
+    if (on && music) host.status(music.start + musicLength(music) > videoLength(timeline) + 0.05
+      ? 'The video now carries on over black until this music ends. Trim its end to choose when, and its fade out still applies.'
+      : 'This music already ends before the last clip does, so nothing changes until it runs past the end.');
+  });
   $('edit-add-blur').addEventListener('click', addBlurHere);
   $('edit-add-caption').addEventListener('click', addCaptionHere);
   const blurLayer = $('edit-blurs');

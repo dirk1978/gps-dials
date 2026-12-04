@@ -74,7 +74,8 @@ function drawWidget(ctx: Ctx, widget: Widget, frame: FrameContext, time: number)
   };
 
   ctx.save();
-  ctx.globalAlpha = style.opacity;
+  // Multiplied in, so the Edit tab can fade the dials with the picture.
+  ctx.globalAlpha *= style.opacity;
   if (style.shadow > 0) {
     ctx.shadowColor = style.shadowColor;
     ctx.shadowBlur = style.shadow * unit;

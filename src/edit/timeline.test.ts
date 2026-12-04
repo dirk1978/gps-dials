@@ -351,3 +351,15 @@ test('the music bin keeps each file once, and saves with the project', () => {
   assert.deepEqual(normaliseTimeline({ ...t, bin: undefined }).bin, []);
   assert.deepEqual(removeFromBin(t, 'a.mp3').bin.map(b => b.path), ['b.mp3']);
 });
+
+test('music asked to keep playing carries the video on over black until it ends', () => {
+  let t = addMusic(three(), { path: 'song.mp3', name: 'song', duration: 120 }, 10);
+  const pictures = duration(t);
+  assert.equal(pictures, 15);
+  const id = t.music[0].id;
+  t = changeMusic(t, id, { runOn: true, to: 20 });
+  assert.equal(duration(t), 30);
+  assert.equal(duration(changeMusic(t, id, { to: 3 })), pictures, 'music ending before the clips changes nothing');
+  assert.equal(normaliseTimeline(JSON.parse(JSON.stringify(t))).music[0].runOn, true);
+  assert.equal(duration({ ...t, pieces: [] }), 0);
+});

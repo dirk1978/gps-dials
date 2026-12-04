@@ -123,6 +123,8 @@ export interface VideoItem {
   to: number;
   manualRotation: number;
   autoRotate: boolean;
+  /** Black, with no clip: the end of an edit where music plays on after the last clip. */
+  black?: boolean;
 }
 
 export interface VideoBatch {
@@ -172,15 +174,26 @@ async function joinParts(parts: string[], outPath: string): Promise<void> {
 
 /** One finished video from every clip's kept stretch, or one for each. */
 export async function exportVideo(workerPath: string, asked: VideoBatch, report: (p: BatchProgress) => void): Promise<{ done: number; failed: number; cancelled: boolean; missingTiles: number; outPath: string }> {
+  // Black is made as a silent clip of its own, so it goes through the same steps as the rest and joins
+  // on cleanly. It only means anything in a joined video.
+  const partsDir = `${asked.outPath}.parts`;
+  const blackItems = asked.settings.join ? asked.items.filter(i => i.black) : [];
+  if (blackItems.length) mkdirSync(partsDir, { recursive: true });
+  const blacks = new Map<VideoItem, string>();
+  for (const [n, item] of blackItems.entries()) {
+    const path = join(partsDir, `black${n}.mp4`);
+    await ffmpeg(['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=black:s=640x360:r=30', '-t', String(item.to - item.from), '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', path]);
+    blacks.set(item, path);
+  }
+  const items = asked.items.flatMap(i => (i.black ? (blacks.has(i) ? [{ ...i, clip: blacks.get(i)! }] : []) : [i]));
   // A piece past the end of its clip would leave the sound running on after the picture.
-  const batch = { ...asked, items: withinClips(asked.items, clip => clipGeometry(clip).duration) };
+  const batch = { ...asked, items: withinClips(items, clip => clipGeometry(clip).duration) };
   if (batch.items.length === 0) throw new Error('Nothing to export: every piece is past the end of its clip.');
   cancelled = false;
   missingTiles = 0;
   const plan = planVideo(batch.items[0], batch.settings);
   const mixing = batch.settings.join && batch.music != null && (batch.music.length > 0 || (batch.voice?.length ?? 0) > 0 || (batch.clipVolume ?? 1) < 1);
   const joined = batch.settings.join && (batch.items.length > 1 || mixing);
-  const partsDir = `${batch.outPath}.parts`;
   const pathFor = (item: VideoItem, i: number) => {
     if (joined) return join(partsDir, `${String(i).padStart(4, '0')}.mp4`);
     if (batch.settings.join) return batch.outPath;
@@ -241,7 +254,7 @@ export async function exportVideo(workerPath: string, asked: VideoBatch, report:
       }
     }
   } finally {
-    if (joined) rmSync(partsDir, { recursive: true, force: true });
+    if (joined || blacks.size) rmSync(partsDir, { recursive: true, force: true });
   }
   return { done, failed, cancelled, missingTiles, outPath: batch.outPath };
 }
