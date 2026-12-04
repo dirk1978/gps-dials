@@ -47,8 +47,11 @@ The **Edit** tab is a video editor built for ride footage, so you don't need ano
 - **Cutting:** split at the playhead with S, drag clips to reorder them, drag either end to trim, and undo anything. Each clip shows frames from the moments it covers, with its own sound underneath so you can find the talking. Drag the time ruler left or right to zoom, and press the back-to-start button to jump to the beginning.
 - **Titles:** eight built-in styles, from a lower third to an end card, with your own words, colours, font, size, position, logo and motion in and out. Save a look as your own template to use in any project.
 - **Transitions:** click the **+** between two clips for a crossfade, a dip to black or white, a wipe, a slide or a circle, at the length you choose.
-- **Music:** drop a song on the music track, trim it, set its volume and fades. Music still playing when the video ends fades out with it.
+- **Fades and volume:** fade any clip in or out by dragging the handles at its corners or typing the length, and click its sound strip to add volume points you drag up and down, to fade the sound or quieten a loud bit.
+- **Music:** drop a song on the music track, trim it, set its volume and fades. Music still playing when the video ends fades out with it. Tick **Lower the music while people in the clips talk** and it dips whenever someone speaks.
 - **Voiceovers:** press **Record voice** and talk over the pictures as they play. Each take is saved beside your clips, and the music dips under your voice by as much as you like.
+- **Subtitles:** press **Find speech** and the app listens to your clips and writes subtitles from what's said, on your own computer, with nothing sent anywhere. Correct the words, change the timing, and drag them on the picture to keep them clear of the dials and titles. The first time, it downloads a speech model of 74 to 465 MB, depending on the accuracy you pick. Finding speech isn't available on Mac yet, but you can add subtitles by hand with C.
+- **Blurs:** press B to put a blur over a face or a number plate, drag and size it on the picture, and have it follow something that moves by setting where it is at a few moments.
 - **Crop and zoom:** frame any clip in, up to 4x, or have it zoom or pan slowly from one framing to another.
 - **Dials:** synced clips show their dials in the editor, exactly as the export draws them.
 
@@ -56,7 +59,7 @@ The Edit tab plays your clips from small preview copies, so cuts play straight t
 
 ## Export a finished video
 
-Everything leaves the app from the **Export** tab, as overlay files for your editor or a finished video. Don't want another editor in the way? Choose a finished video and the app trims and joins your clips, burns the dials in and writes an MP4, using your GPU where it can. When the Edit tab has clips on its timeline, the export follows the timeline, with its titles, transitions, music and voiceovers.
+Everything leaves the app from the **Export** tab, as overlay files for your editor or a finished video. Don't want another editor in the way? Choose a finished video and the app trims and joins your clips, burns the dials in and writes an MP4, using your GPU where it can. When the Edit tab has clips on its timeline, the export follows the timeline, with its titles, subtitles, blurs, transitions, music and voiceovers.
 
 - **Advice:** the app reads your clips and suggests the resolution, frame rate, format and data rate that suit most of your footage. One button uses them.
 - **Trim:** without an Edit timeline, go to a point in a clip and press **Start here** or **End here**, and untick any clips you don't want.

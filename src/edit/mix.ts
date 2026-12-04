@@ -1,4 +1,4 @@
-import { DUCK_RAMP_S, endFade, musicLength, type MusicItem, type VolumePoint } from './timeline.ts';
+import { DUCK_RAMP_S, endFade, joinSpans, musicLength, type MusicItem, type Span, type VolumePoint } from './timeline.ts';
 
 const num = (n: number) => String(Number(n.toFixed(4)));
 
@@ -48,6 +48,8 @@ export interface MixJob {
   /** Voiceovers, mixed like music. The music dips under them by `duck`. */
   voice?: MusicItem[];
   duck?: number;
+  /** Stretches where people in the clips are talking, which the music also dips under. */
+  speech?: Span[];
   /** The finished video's length. Music past it is cut off. */
   duration: number;
   output: string;
@@ -62,14 +64,15 @@ export function audibleMusic(music: MusicItem[], videoDuration: number): MusicIt
  * The music's volume through the video as an ffmpeg expression in `t`: full, dipping by `duck`
  * under each voiceover, with a short ramp either side so it eases rather than jumps.
  */
-export function duckExpression(voice: MusicItem[], duck: number): string | null {
-  if (duck <= 0 || voice.length === 0) return null;
+export function duckExpression(spans: Span[], duck: number): string | null {
+  if (duck <= 0 || spans.length === 0) return null;
   const r = DUCK_RAMP_S;
-  const under = voice.map(v => {
-    const end = v.start + musicLength(v);
-    return `min(clip((t-${round(v.start - r)})/${r},0,1),clip((${round(end + r)}-t)/${r},0,1))`;
-  }).reduce((all, one) => `max(${all},${one})`);
-  return `1-${round(duck)}*${under}`;
+  // Joined first, so no two ramps overlap and they can simply be added, which keeps a long
+  // video's many stretches from nesting hundreds deep.
+  const under = joinSpans(spans)
+    .map(s => `min(clip((t-${round(s.start - r)})/${r},0,1),clip((${round(s.end + r)}-t)/${r},0,1))`)
+    .join('+');
+  return `1-${round(duck)}*(${under})`;
 }
 
 /**
@@ -87,7 +90,7 @@ export function mixArgs(job: MixJob): string[] {
     chains.push(`[0:a]volume=${round(job.clipVolume)},aresample=48000[clips]`);
     labels.push('[clips]');
   }
-  const ducking = duckExpression(voice, job.duck ?? 0);
+  const ducking = duckExpression([...voice.map(v => ({ start: v.start, end: v.start + musicLength(v) })), ...(job.speech ?? [])], job.duck ?? 0);
   tracks.forEach((m, i) => {
     const isVoice = i >= music.length;
     const length = musicLength(m);

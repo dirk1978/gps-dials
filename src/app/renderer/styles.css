@@ -608,6 +608,13 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 .edit-blur-box.selected { outline: 2px dashed rgba(255, 209, 102, 0.95); outline-offset: 2px; }
 .edit-blur-size { position: absolute; right: -7px; bottom: -7px; width: 14px; height: 14px; border-radius: 3px; background: #ffd166; border: 2px solid #0d111b; cursor: nwse-resize; }
 .edit-lane.blurs { height: 26px; margin-top: 4px; }
+.edit-lane.captions { height: 26px; margin-top: 4px; }
+.edit-caption { position: absolute; top: 3px; bottom: 3px; display: flex; align-items: center; padding: 0 6px; border-radius: 5px; background: #2c4a52; border: 1px solid #6fd3e0; overflow: hidden; cursor: grab; font-size: 12px; white-space: nowrap; }
+.edit-caption.selected { outline: 2px solid var(--accent); outline-offset: -1px; z-index: 1; }
+.edit-caption.empty .edit-label { opacity: 0.6; font-style: italic; }
+.edit-caption-box { position: absolute; pointer-events: auto; cursor: move; outline: 2px dashed rgba(111, 211, 224, 0.95); outline-offset: -2px; border-radius: 4px; }
+#edit-caption-text { width: 100%; resize: vertical; font: inherit; }
+.edit-progress { width: 100%; }
 .edit-blur { position: absolute; top: 3px; bottom: 3px; display: flex; align-items: center; padding: 0 8px; border-radius: 6px; background: repeating-linear-gradient(135deg, #3d4656 0 6px, #333b49 6px 12px); border: 1px solid rgba(255, 209, 102, 0.7); overflow: hidden; cursor: grab; font-size: 12px; }
 .edit-blur.selected { outline: 2px solid var(--accent); outline-offset: -1px; z-index: 1; }
 .edit-inspector textarea { width: 100%; resize: vertical; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }

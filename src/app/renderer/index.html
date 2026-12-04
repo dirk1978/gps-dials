@@ -174,9 +174,28 @@
         <label class="edit-slider">Clips' own sound <span id="edit-clip-volume-value"></span>
           <input id="edit-clip-volume" type="range" min="0" max="100" step="1">
         </label>
-        <label class="edit-slider" title="While a voiceover plays, the music drops by this much, easing down and back up">Lower music under voiceovers <span id="edit-duck-value"></span>
+        <label class="edit-slider" title="While a voiceover plays, or someone in the clips talks if you've asked for that, the music drops by this much, easing down and back up">Lower music under voices <span id="edit-duck-value"></span>
           <input id="edit-duck" type="range" min="0" max="100" step="1">
         </label>
+        <h3>Speech</h3>
+        <p id="edit-speech-note" class="hint">Finds what people say in the clips on the timeline, for subtitles and so the music can dip while they talk. It all happens on this computer.</p>
+        <div class="export-pair">
+          <label>Accuracy <select id="edit-speech-model"></select></label>
+          <label>Language <select id="edit-speech-language">
+            <option value="en">English</option><option value="auto">Work it out</option><option value="de">German</option><option value="fr">French</option>
+            <option value="es">Spanish</option><option value="it">Italian</option><option value="nl">Dutch</option><option value="pt">Portuguese</option>
+            <option value="pl">Polish</option><option value="sv">Swedish</option><option value="no">Norwegian</option><option value="da">Danish</option>
+            <option value="fi">Finnish</option><option value="ja">Japanese</option><option value="zh">Chinese</option>
+          </select></label>
+        </div>
+        <div class="button-row">
+          <button id="edit-speech-find" title="Listen to the clips on the timeline and make subtitles from what's said">Find speech</button>
+          <button id="edit-speech-cancel" hidden>Stop</button>
+        </div>
+        <progress id="edit-speech-progress" class="edit-progress" max="1" value="0" hidden></progress>
+        <p id="edit-speech-status" class="hint"></p>
+        <label class="check"><input id="edit-captions-show" type="checkbox"> Show subtitles</label>
+        <label class="check" title="Uses the subtitles to know when people are talking"><input id="edit-duck-speech" type="checkbox"> Lower music while people in the clips talk</label>
         <label id="edit-mic-row" hidden>Microphone <select id="edit-mic"></select></label>
         </div>
         <div id="edit-piece-panel" hidden>
@@ -226,6 +245,8 @@
             <label>Fade in (s) <input id="edit-music-fade-in" type="number" min="0" step="0.5"></label>
             <label>Fade out (s) <input id="edit-music-fade-out" type="number" min="0" step="0.5"></label>
           </div>
+          <label class="check" id="edit-music-duck-row" title="Uses the subtitles to know when people are talking"><input id="edit-music-duck-speech" type="checkbox"> Lower the music while people in the clips talk</label>
+          <p id="edit-music-duck-note" class="hint"></p>
           <button id="edit-music-remove">Remove music</button>
         </div>
         <div id="edit-cut-panel" hidden>
@@ -235,6 +256,30 @@
           <label>Length (s) <input id="edit-cut-length" type="number" min="0.1" max="5" step="0.1"></label>
           <p id="edit-cut-note" class="hint"></p>
           <button id="edit-cut-all" title="Give every cut on the timeline this transition">Use on every cut</button>
+        </div>
+        <div id="edit-caption-panel" hidden>
+          <div class="edit-panel-head"><button class="edit-done" title="Back to sound and shortcuts (Esc)">&#8592; Done</button><h2>Subtitle</h2></div>
+          <label>Words <textarea id="edit-caption-text" rows="3" spellcheck="true"></textarea></label>
+          <div class="export-pair">
+            <label>Starts at (s) <input id="edit-caption-start" type="number" min="0" step="0.1"></label>
+            <label>Shown for (s) <input id="edit-caption-length" type="number" min="0.4" step="0.1"></label>
+          </div>
+          <div class="button-row">
+            <button id="edit-caption-prev" title="The subtitle before this one">&#9664; Previous</button>
+            <button id="edit-caption-next" title="The subtitle after this one">Next &#9654;</button>
+          </div>
+          <h3>Every subtitle</h3>
+          <p class="hint">Drag the subtitle on the picture to move them all clear of the dials and titles.</p>
+          <label class="edit-slider">Size <span id="edit-caption-size-value"></span><input id="edit-caption-size" type="range" min="20" max="100" step="1"></label>
+          <div class="export-pair">
+            <label>Across <input id="edit-caption-x" type="range" min="10" max="90" step="1"></label>
+            <label>Up and down <input id="edit-caption-y" type="range" min="5" max="95" step="1"></label>
+          </div>
+          <label class="check"><input id="edit-caption-show" type="checkbox"> Show subtitles in the preview and export</label>
+          <div class="button-row">
+            <button id="edit-caption-remove">Remove subtitle</button>
+            <button id="edit-caption-clear" title="Remove every subtitle">Remove all</button>
+          </div>
         </div>
         <div id="edit-blur-panel" hidden>
           <div class="edit-panel-head"><button class="edit-done" title="Back to sound and shortcuts (Esc)">&#8592; Done</button><h2>Blur</h2></div>
@@ -364,6 +409,7 @@
           <div id="edit-lanes" class="edit-lanes">
             <div id="edit-ruler" class="edit-ruler" title="Drag left or right to zoom. Click to move the playhead."></div>
             <div id="edit-title-lane" class="edit-lane titles"><span id="edit-title-hint" class="lane-hint">Titles: press Add title or T</span></div>
+            <div id="edit-caption-lane" class="edit-lane captions"><span id="edit-caption-hint" class="lane-hint">Subtitles: Find speech in Sound, or press C to add one</span></div>
             <div id="edit-blur-lane" class="edit-lane blurs"><span id="edit-blur-hint" class="lane-hint">Blurs: press Add blur or B</span></div>
             <div id="edit-video-lane" class="edit-lane video"><span id="edit-video-hint" class="lane-hint">Drag clips here</span></div>
             <div id="edit-music-lane" class="edit-lane music"><span id="edit-music-hint" class="lane-hint">Drop music here</span></div>

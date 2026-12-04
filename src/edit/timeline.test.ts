@@ -295,7 +295,7 @@ test('the export dips the music under each voiceover and mixes the voice in', ()
   const args = mixArgs({ input: 'in.mp4', hasAudio: true, clipVolume: 1, music: t.music, voice: t.voice, duck: 0.7, duration: 15, output: 'out.mp4' });
   const filter = args[args.indexOf('-filter_complex') + 1];
   assert.equal(args.filter(a => a === '-i').length, 3);
-  assert.match(filter, /\[1:a\].*volume='1-0\.7\*min\(clip\(\(t-2\.6\)\/0\.4,0,1\),clip\(\(7\.4-t\)\/0\.4,0,1\)\)':eval=frame\[m0\]/);
+  assert.match(filter, /\[1:a\].*volume='1-0\.7\*\(min\(clip\(\(t-2\.6\)\/0\.4,0,1\),clip\(\(7\.4-t\)\/0\.4,0,1\)\)\)':eval=frame\[m0\]/);
   assert.match(filter, /\[2:a\].*adelay=3000:all=1\[m1\]/);
   assert.doesNotMatch(filter.split(';')[2], /eval=frame/, 'the voice itself never dips');
   assert.match(filter, /amix=inputs=3/);

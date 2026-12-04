@@ -27,6 +27,7 @@ import type { ClipFacts } from '../overlay/advice.ts';
 import { cancelOverlays, exportVideo, planVideo, renderBatch, type OverlayBatch, type VideoBatch, type VideoItem } from './overlay-queue.ts';
 import { PROJECT_EXTENSION, addRecent, missingFiles, parseProject } from './project.ts';
 import { ensureProxy } from './proxy.ts';
+import { MODELS, downloadModel, listen, models, resultsDir, speechSupported, type SpeechProgress } from './speech.ts';
 
 const MEDIA_SCHEME = 'gpsdials-media';
 const TILE_HOST = 'tile.openstreetmap.org';
@@ -262,9 +263,16 @@ function registerIpc(): void {
 
   const previewsDir = () => join(app.getPath('userData'), 'proxies');
   const mapsDir = () => process.env.GPS_DIALS_TILE_CACHE!;
-  ipcMain.handle('cache-sizes', () => ({ previews: folderSize(previewsDir()), maps: folderSize(mapsDir()) }));
+  // What the clips say counts with the previews: both are made from the clips and made again when needed.
+  const speechDir = () => resultsDir(app.getPath('userData'));
+  ipcMain.handle('cache-sizes', () => ({ previews: folderSize(previewsDir()) + folderSize(speechDir()), maps: folderSize(mapsDir()) }));
   ipcMain.handle('clear-cache', async (_event, what: { previews: boolean; maps: boolean; clips: string[] }) => {
     const previews = what.previews ? emptyFolder(previewsDir()) : { freed: 0, left: 0 };
+    if (what.previews) {
+      const speech = emptyFolder(speechDir());
+      previews.freed += speech.freed;
+      previews.left += speech.left;
+    }
     const maps = what.maps ? emptyFolder(mapsDir()) : { freed: 0, left: 0 };
     if (what.previews) proxies.clear();
     // Maps shown on the Sync tab are held by the browser side, not in the folder.
@@ -304,6 +312,30 @@ function registerIpc(): void {
     return clipStrip(proxy.path, duration, rotation, join(app.getPath('userData'), 'strips'));
   });
   ipcMain.handle('waveform', (_event, path: string) => waveform(path));
+
+  // Speech in the clips, for subtitles and for dipping the music while people talk.
+  let stopSpeech: AbortController | null = null;
+  ipcMain.handle('speech-models', async () => ({ supported: await speechSupported(), models: models(app.getPath('userData')) }));
+  ipcMain.handle('find-speech', async (event, clips: string[], options: { model: string; language: string }) => {
+    const model = MODELS.find(m => m.id === options.model) ?? MODELS[1];
+    const language = /^(auto|[a-z]{2})$/.test(options.language) ? options.language : 'en';
+    const root = app.getPath('userData');
+    stopSpeech?.abort();
+    const stop = new AbortController();
+    stopSpeech = stop;
+    const report = (progress: SpeechProgress) => event.sender.send('speech-progress', progress);
+    try {
+      if (!models(root).find(m => m.id === model.id)?.have) await downloadModel(root, model, fraction => report({ stage: 'download', fraction }), stop.signal);
+      const found: Record<string, { from: number; to: number; text: string }[]> = {};
+      for (const [k, clip] of clips.entries()) {
+        found[clip] = await listen(root, clip, probe(clip).duration, model, language, fraction => report({ stage: 'listen', clip: k, count: clips.length, fraction }), stop.signal);
+      }
+      return found;
+    } finally {
+      if (stopSpeech === stop) stopSpeech = null;
+    }
+  });
+  ipcMain.handle('cancel-speech', () => stopSpeech?.abort());
 
   const titleStylesFile = () => join(app.getPath('userData'), 'title-styles.json');
   ipcMain.handle('title-styles', () => readTitleStyles(titleStylesFile()));

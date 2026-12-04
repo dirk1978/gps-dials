@@ -47,6 +47,12 @@ contextBridge.exposeInMainWorld('gpsDials', {
   clipFacts: (clip: string) => ipcRenderer.invoke('clip-facts', clip),
   clipStrip: (clip: string, rotation: number) => ipcRenderer.invoke('clip-strip', clip, rotation),
   waveform: (path: string) => ipcRenderer.invoke('waveform', path),
+  speechModels: () => ipcRenderer.invoke('speech-models'),
+  findSpeech: (clips: string[], options: unknown) => ipcRenderer.invoke('find-speech', clips, options),
+  cancelSpeech: () => ipcRenderer.invoke('cancel-speech'),
+  onSpeechProgress: (listener: (progress: unknown) => void) => {
+    ipcRenderer.on('speech-progress', (_event, progress) => listener(progress));
+  },
   pickVideoSave: (name: string) => ipcRenderer.invoke('pick-video-save', name),
   exportVideo: (batch: unknown) => ipcRenderer.invoke('export-video', batch),
   onOverlayProgress: (listener: (progress: unknown) => void) => {

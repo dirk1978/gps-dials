@@ -1,10 +1,11 @@
 import {
   DEFAULT_TRANSITION_S, EMPTY_TIMELINE, TRANSITIONS, addMusic, addPieces, addTitle, addVoice, pasteTitle, addBlur, changeBlur, trimBlur, pieceFades, fadeGain, volumeAt, setPieceFades, setVolumePoints, type VolumePoint, duckGain, blendAt, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
   MAX_ZOOM, WHOLE_FRAME, pieceLength, pieceStarts, removeItem, setFraming, setTransition, splitAt, transitionLength, trimMusic, trimPiece, trimTitle, viewAt,
-  type Framing, type View,
+  type Framing, type View, addCaption, changeCaption, trimCaption, setCaptions, setCaptionStyle, newId,
   type MusicItem, type Piece, type Timeline, type TransitionKind,
 } from '../../edit/timeline.ts';
 import { blurAt, placeBlur, type BlurItem } from '../../edit/blur.ts';
+import { DEFAULT_CAPTION_STYLE, captionAt, captionBand, captionsFromSpeech, drawCaption, type Caption, type CaptionCtx, type SpeechLine } from '../../edit/captions.ts';
 import { TITLE_TEMPLATES, drawTitle, type Picture, type TitleCtx, type TitleItem, type TitleStyle } from '../../edit/titles.ts';
 import { FONTS } from '../../overlay/template.ts';
 
@@ -51,6 +52,12 @@ export interface EditHost {
   titleStyles(): Promise<TitleStyle[]>;
   saveTitleStyle(style: TitleStyle): Promise<TitleStyle[]>;
   deleteTitleStyle(name: string): Promise<TitleStyle[]>;
+  /** Whether speech can be found here, and the models for it, downloaded or not. */
+  speechModels(): Promise<{ supported: boolean; models: { id: string; label: string; mb: number; have: boolean }[] }>;
+  /** What each clip says, in its own time. Downloads the model first if it's needed. */
+  findSpeech(clips: string[], options: { model: string; language: string }): Promise<Record<string, SpeechLine[]>>;
+  cancelSpeech(): Promise<void>;
+  onSpeechProgress(listener: (progress: { stage: 'download'; fraction: number } | { stage: 'listen'; clip: number; count: number; fraction: number }) => void): void;
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -99,6 +106,8 @@ type Drag =
   | { kind: 'seek' }
   | { kind: 'blur-move'; id: string; startX: number; moved: boolean; base: Timeline; original: number }
   | { kind: 'blur-trim'; id: string; edge: 'from' | 'to'; base: Timeline }
+  | { kind: 'caption-move'; id: string; startX: number; moved: boolean; base: Timeline; original: number }
+  | { kind: 'caption-trim'; id: string; edge: 'from' | 'to'; base: Timeline }
   | { kind: 'fade'; id: string; which: 'in' | 'out'; base: Timeline }
   | { kind: 'volume'; id: string; index: number; base: Timeline }
   | { kind: 'zoom'; startX: number; startPps: number; anchor: number; moved: boolean };
@@ -122,6 +131,7 @@ export function createEditView(host: EditHost) {
   const titleHint = $('edit-title-hint');
   const voiceHint = $('edit-voice-hint');
   const blurHint = $('edit-blur-hint');
+  const captionHint = $('edit-caption-hint');
   let recorder: MediaRecorder | null = null;
   /** Your own title templates, saved for every project. */
   let myStyles: TitleStyle[] = [];
@@ -174,7 +184,7 @@ export function createEditView(host: EditHost) {
     // The pieces may have moved under the player, so it starts again from where it is.
     if (playing) pause();
     time = clamp(time, 0, duration(timeline));
-    const known = (id: string) => timeline.pieces.some(p => p.id === id) || timeline.music.some(m => m.id === id) || timeline.voice.some(m => m.id === id) || timeline.titles.some(m => m.id === id) || timeline.blurs.some(b => b.id === id);
+    const known = (id: string) => timeline.pieces.some(p => p.id === id) || timeline.music.some(m => m.id === id) || timeline.voice.some(m => m.id === id) || timeline.titles.some(m => m.id === id) || timeline.blurs.some(b => b.id === id) || timeline.captions.some(c => c.id === id);
     if (selected && !known(selected.replace(/^cut:/, ''))) selected = null;
     host.edited();
     prepareAll();
@@ -480,6 +490,9 @@ export function createEditView(host: EditHost) {
     for (const title of timeline.titles) {
       drawTitle(ctx as unknown as TitleCtx, title, width, height, time - title.start, logoFor(title.style.logo) as unknown as Picture | null);
     }
+    // Subtitles go over everything, as in the export.
+    const caption = timeline.captionStyle.show ? captionAt(timeline.captions, time) : undefined;
+    if (caption) drawCaption(ctx as unknown as CaptionCtx, caption.text, width, height, timeline.captionStyle);
   }
 
   // ---- Blurs ----
@@ -494,7 +507,21 @@ export function createEditView(host: EditHost) {
     layer.style.width = `${cssWidth}px`;
     layer.style.height = `${cssHeight}px`;
     const showing = timeline.pieces.length ? timeline.blurs.filter(b => time >= b.start && time <= b.start + b.length) : [];
-    layer.replaceChildren(...showing.map(b => {
+    // With a subtitle picked, the place every subtitle goes shows as a box to drag.
+    const captionBox: HTMLElement[] = [];
+    if (timeline.captions.some(c => c.id === selected)) {
+      const band = captionBand(1000, 1000 / (cssWidth / cssHeight), timeline.captionStyle);
+      const box = document.createElement('div');
+      box.className = 'edit-caption-box';
+      box.title = 'Drag to move every subtitle';
+      const H = 1000 / (cssWidth / cssHeight);
+      box.style.left = `${band.x / 10}%`;
+      box.style.top = `${(band.y / H) * 100}%`;
+      box.style.width = `${band.w / 10}%`;
+      box.style.height = `${(band.h / H) * 100}%`;
+      captionBox.push(box);
+    }
+    layer.replaceChildren(...captionBox, ...showing.map(b => {
       const box = document.createElement('div');
       box.className = `edit-blur-box ${b.shape}${b.id === selected ? ' selected' : ''}`;
       box.dataset.blur = b.id;
@@ -526,7 +553,16 @@ export function createEditView(host: EditHost) {
     host.status('Added a blur. Drag it over what you want hidden, and drag its corner to size it.');
   }
 
+  let captionDrag: { x: number; y: number; base: Timeline } | null = null;
+
   function onBlurDown(event: PointerEvent): void {
+    if ((event.target as HTMLElement).closest('.edit-caption-box') && event.button === 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      $('edit-blurs').setPointerCapture(event.pointerId);
+      captionDrag = { x: event.clientX, y: event.clientY, base: timeline };
+      return;
+    }
     const box = (event.target as HTMLElement).closest<HTMLElement>('.edit-blur-box');
     if (!box || event.button !== 0) return;
     event.preventDefault();
@@ -541,6 +577,14 @@ export function createEditView(host: EditHost) {
   }
 
   function onBlurMove(event: PointerEvent): void {
+    if (captionDrag) {
+      const area = $('edit-blurs').getBoundingClientRect();
+      const style = captionDrag.base.captionStyle;
+      timeline = setCaptionStyle(captionDrag.base, { x: style.x + (event.clientX - captionDrag.x) / area.width, y: style.y + (event.clientY - captionDrag.y) / area.height });
+      renderInspector();
+      drawTitles();
+      return;
+    }
     if (!blurDrag) return;
     const area = $('edit-blurs').getBoundingClientRect();
     const dx = (event.clientX - blurDrag.x) / area.width;
@@ -558,6 +602,13 @@ export function createEditView(host: EditHost) {
   }
 
   function onBlurUp(event: PointerEvent): void {
+    if (captionDrag) {
+      const { base } = captionDrag;
+      captionDrag = null;
+      $('edit-blurs').releasePointerCapture?.(event.pointerId);
+      if (timeline !== base) commit(timeline, base);
+      return;
+    }
     if (!blurDrag) return;
     const { base } = blurDrag;
     blurDrag = null;
@@ -578,6 +629,133 @@ export function createEditView(host: EditHost) {
     label.textContent = b.points.length > 1 ? `Blur, ${b.points.length} places` : 'Blur';
     block.append(label, edge('from'), edge('to'));
     return block;
+  }
+
+  function captionBlock(c: Caption): HTMLElement {
+    const block = document.createElement('div');
+    block.className = 'edit-caption';
+    block.dataset.id = c.id;
+    block.style.left = `${x(c.start)}px`;
+    block.style.width = `${Math.max(2, x(c.length))}px`;
+    if (c.id === selected) block.classList.add('selected');
+    if (!c.text.trim()) block.classList.add('empty');
+    block.title = `${c.text}\nAt ${host.clock(c.start, true)} for ${host.clock(c.length, true)}`;
+    const label = document.createElement('span');
+    label.className = 'edit-label';
+    label.textContent = c.text.trim() || 'Type the words';
+    block.append(label, edge('from'), edge('to'));
+    return block;
+  }
+
+  function renderCaptionPanel(c: Caption): void {
+    const focused = document.activeElement;
+    const put = (id: string, value: string | number) => {
+      const input = $<HTMLInputElement>(id);
+      if (focused !== input) input.value = typeof value === 'number' ? String(Number(value.toFixed(2))) : value;
+    };
+    const style = timeline.captionStyle;
+    put('edit-caption-text', c.text);
+    put('edit-caption-start', c.start);
+    put('edit-caption-length', c.length);
+    put('edit-caption-size', Math.round(style.size * 1000));
+    put('edit-caption-x', Math.round(style.x * 100));
+    put('edit-caption-y', Math.round(style.y * 100));
+    $('edit-caption-size-value').textContent = `${Math.round(style.size * 1000)}`;
+    $<HTMLInputElement>('edit-caption-show').checked = style.show;
+    const order = [...timeline.captions].sort((a, b) => a.start - b.start);
+    const k = order.findIndex(o => o.id === c.id);
+    $<HTMLButtonElement>('edit-caption-prev').disabled = k <= 0;
+    $<HTMLButtonElement>('edit-caption-next').disabled = k >= order.length - 1;
+  }
+
+  /** Picks a subtitle and puts the playhead in it, so its words show. */
+  function pickCaption(c: Caption): void {
+    selected = c.id;
+    if (time < c.start || time >= c.start + c.length) seek(c.start + Math.min(0.2, c.length / 2));
+    render();
+  }
+
+  function addCaptionHere(): void {
+    if (timeline.pieces.length === 0) {
+      host.status('Add clips to the timeline first, then subtitles over them.');
+      return;
+    }
+    const next = addCaption(timeline, Math.min(time, Math.max(0, duration(timeline) - 1)));
+    selected = next.captions.at(-1)!.id;
+    commit({ ...next, captionStyle: { ...next.captionStyle, show: true } });
+    $<HTMLTextAreaElement>('edit-caption-text').focus();
+  }
+
+  // ---- Speech ----
+
+  let speechBusy = false;
+  let speechReady: Promise<void> | null = null;
+
+  /** Fills in the accuracy choices once, and says so if this computer can't find speech. */
+  function loadSpeechModels(): Promise<void> {
+    speechReady ??= host.speechModels().then(({ supported, models }) => {
+      const select = $<HTMLSelectElement>('edit-speech-model');
+      const chosen = localStorage.getItem('speech-model') ?? 'base';
+      select.replaceChildren(...models.map(m => {
+        const option = document.createElement('option');
+        option.value = m.id;
+        option.textContent = `${m.label}${m.have ? '' : `, ${m.mb} MB download`}`;
+        return option;
+      }));
+      select.value = models.some(m => m.id === chosen) ? chosen : 'base';
+      $<HTMLSelectElement>('edit-speech-language').value = localStorage.getItem('speech-language') ?? 'en';
+      if (!supported) {
+        $<HTMLButtonElement>('edit-speech-find').disabled = true;
+        $('edit-speech-note').textContent = 'Finding speech isn\'t available in this version of the app on this computer. You can still add subtitles by hand: press C.';
+      }
+    }).catch(() => {
+      speechReady = null;
+    });
+    return speechReady;
+  }
+
+  async function findSpeech(): Promise<void> {
+    if (speechBusy) return;
+    const paths = [...new Set(timeline.pieces.map(p => p.path))];
+    if (!paths.length) {
+      host.status('Add clips to the timeline first, then find what\'s said in them.');
+      return;
+    }
+    if (timeline.captions.length && !window.confirm(`Replace the ${timeline.captions.length} subtitles you have with new ones? Any you've corrected will be lost (Undo brings them back).`)) return;
+    const model = $<HTMLSelectElement>('edit-speech-model').value;
+    const language = $<HTMLSelectElement>('edit-speech-language').value;
+    localStorage.setItem('speech-model', model);
+    localStorage.setItem('speech-language', language);
+    speechBusy = true;
+    renderSpeech();
+    $('edit-speech-status').textContent = 'Starting…';
+    try {
+      const found = await host.findSpeech(paths, { model, language });
+      const captions = captionsFromSpeech(timeline.pieces, pieceStarts(timeline), new Map(Object.entries(found)), () => newId('c'));
+      commit(setCaptions({ ...timeline, captionStyle: { ...timeline.captionStyle, show: true } }, captions));
+      const said = captions.length
+        ? `Found ${captions.length} subtitle${captions.length === 1 ? '' : 's'}. Click one on the timeline to correct its words or move them all.`
+        : 'No speech found in the clips on the timeline.';
+      $('edit-speech-status').textContent = said;
+      host.status(said);
+      speechReady = null;
+      void loadSpeechModels();
+    } catch (error) {
+      const message = String((error as Error).message ?? error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      $('edit-speech-status').textContent = /Stopped|abort/i.test(message) ? 'Stopped.' : message;
+    } finally {
+      speechBusy = false;
+      renderSpeech();
+    }
+  }
+
+  function renderSpeech(): void {
+    $<HTMLButtonElement>('edit-speech-find').hidden = speechBusy;
+    $<HTMLButtonElement>('edit-speech-cancel').hidden = !speechBusy;
+    $('edit-speech-progress').hidden = !speechBusy;
+    $<HTMLInputElement>('edit-captions-show').checked = timeline.captionStyle.show;
+    $<HTMLInputElement>('edit-duck-speech').checked = timeline.duckSpeech;
+    $<HTMLInputElement>('edit-duck-speech').disabled = timeline.captions.length === 0 && !timeline.duckSpeech;
   }
 
   function renderBlurPanel(b: BlurItem): void {
@@ -1210,7 +1388,7 @@ export function createEditView(host: EditHost) {
   function render(): void {
     if (!visible) return;
     const length = duration(timeline);
-    const musicEnd = Math.max(0, ...[...timeline.music, ...timeline.voice].map(m => m.start + musicLength(m)), ...timeline.titles.map(t => t.start + t.length), ...timeline.blurs.map(b => b.start + b.length));
+    const musicEnd = Math.max(0, ...[...timeline.music, ...timeline.voice].map(m => m.start + musicLength(m)), ...timeline.titles.map(t => t.start + t.length), ...timeline.blurs.map(b => b.start + b.length), ...timeline.captions.map(c => c.start + c.length));
     const width = Math.max($('edit-timeline').clientWidth, x(Math.max(length, musicEnd)) + 200);
     $('edit-lanes').style.width = `${width}px`;
     renderRuler(width);
@@ -1231,6 +1409,8 @@ export function createEditView(host: EditHost) {
     $('edit-title-lane').replaceChildren(titleHint, ...timeline.titles.map(titleBlock));
     $('edit-blur-lane').replaceChildren(blurHint, ...timeline.blurs.map(blurBlock));
     blurHint.hidden = timeline.blurs.length > 0;
+    $('edit-caption-lane').replaceChildren(captionHint, ...timeline.captions.map(captionBlock));
+    captionHint.hidden = timeline.captions.length > 0;
     titleHint.hidden = timeline.titles.length > 0;
     const marker = $('edit-drop');
     marker.hidden = dropIndex == null;
@@ -1250,7 +1430,7 @@ export function createEditView(host: EditHost) {
     $<HTMLButtonElement>('edit-split').disabled = timeline.pieces.length === 0;
     $<HTMLButtonElement>('edit-delete').disabled = !selected;
     $('edit-summary').textContent = timeline.pieces.length
-      ? `${timeline.pieces.length} piece${timeline.pieces.length === 1 ? '' : 's'}, ${host.clock(length)}${timeline.music.length ? `, ${timeline.music.length} music` : ''}${timeline.voice.length ? `, ${timeline.voice.length} voiceover${timeline.voice.length === 1 ? '' : 's'}` : ''}${timeline.titles.length ? `, ${timeline.titles.length} title${timeline.titles.length === 1 ? '' : 's'}` : ''}`
+      ? `${timeline.pieces.length} piece${timeline.pieces.length === 1 ? '' : 's'}, ${host.clock(length)}${timeline.music.length ? `, ${timeline.music.length} music` : ''}${timeline.voice.length ? `, ${timeline.voice.length} voiceover${timeline.voice.length === 1 ? '' : 's'}` : ''}${timeline.titles.length ? `, ${timeline.titles.length} title${timeline.titles.length === 1 ? '' : 's'}` : ''}${timeline.captions.length ? `, ${timeline.captions.length} subtitle${timeline.captions.length === 1 ? '' : 's'}` : ''}`
       : '';
   }
 
@@ -1310,12 +1490,16 @@ export function createEditView(host: EditHost) {
     const blur = timeline.blurs.find(b => b.id === selected);
     $('edit-blur-panel').hidden = !blur;
     if (blur) renderBlurPanel(blur);
+    const caption = timeline.captions.find(c => c.id === selected);
+    $('edit-caption-panel').hidden = !caption;
+    if (caption) renderCaptionPanel(caption);
+    renderSpeech();
     const cutIndex = selected?.startsWith('cut:') ? timeline.pieces.findIndex(p => p.id === selected!.slice(4)) : -1;
     $('edit-piece-panel').hidden = !piece;
     $('edit-music-panel').hidden = !music;
     $('edit-title-panel').hidden = !title;
     $('edit-cut-panel').hidden = cutIndex < 1;
-    const anything = Boolean(piece || music || title || blur || cutIndex >= 1);
+    const anything = Boolean(piece || music || title || blur || caption || cutIndex >= 1);
     $('edit-nothing').hidden = anything;
     $('edit-sound-panel').hidden = anything;
     // Something newly picked starts at the top of its own panel.
@@ -1343,6 +1527,12 @@ export function createEditView(host: EditHost) {
       set('edit-music-start', music.start);
       set('edit-music-fade-in', music.fadeIn);
       set('edit-music-fade-out', music.fadeOut);
+      $('edit-music-duck-row').hidden = Boolean(voice);
+      $<HTMLInputElement>('edit-music-duck-speech').checked = timeline.duckSpeech;
+      $('edit-music-duck-note').hidden = Boolean(voice);
+      $('edit-music-duck-note').textContent = timeline.captions.length
+        ? `It dips by ${Math.round(timeline.duck * 100)}%, set under Sound, wherever there are subtitles.`
+        : 'This goes by the subtitles, so tick it and the clips are listened to for speech first.';
       $('edit-music-range').textContent = `Plays ${host.clock(musicLength(music), true)} of ${host.clock(music.duration)}${music.from > 0 ? `, from ${host.clock(music.from, true)} into the song` : ''}.`;
     }
   }
@@ -1441,7 +1631,7 @@ export function createEditView(host: EditHost) {
 
   function pieceAt(target: EventTarget | null): { block: HTMLElement; edge: 'from' | 'to' | null } | null {
     const el = target as HTMLElement | null;
-    const block = el?.closest<HTMLElement>('.edit-piece, .edit-music, .edit-title, .edit-blur');
+    const block = el?.closest<HTMLElement>('.edit-piece, .edit-music, .edit-title, .edit-blur, .edit-caption');
     if (!block) return null;
     return { block, edge: (el?.dataset.edge as 'from' | 'to' | undefined) ?? null };
   }
@@ -1525,7 +1715,13 @@ export function createEditView(host: EditHost) {
     const music = timeline.music.find(m => m.id === id) ?? timeline.voice.find(m => m.id === id);
     const title = timeline.titles.find(m => m.id === id);
     const blur = timeline.blurs.find(b => b.id === id);
-    if (blur) {
+    const caption = timeline.captions.find(c => c.id === id);
+    if (caption) {
+      drag = hit.edge
+        ? { kind: 'caption-trim', id, edge: hit.edge, base: timeline }
+        : { kind: 'caption-move', id, startX: event.clientX, moved: false, base: timeline, original: caption.start };
+      if (time < caption.start || time >= caption.start + caption.length) seek(caption.start + Math.min(0.2, caption.length / 2));
+    } else if (blur) {
       drag = hit.edge
         ? { kind: 'blur-trim', id, edge: hit.edge, base: timeline }
         : { kind: 'blur-move', id, startX: event.clientX, moved: false, base: timeline, original: blur.start };
@@ -1655,6 +1851,21 @@ export function createEditView(host: EditHost) {
       drawTitles();
       return;
     }
+    if (drag.kind === 'caption-move') {
+      const delta = (event.clientX - drag.startX) / pps;
+      if (!drag.moved && Math.abs(event.clientX - drag.startX) < DRAG_START_PX) return;
+      drag.moved = true;
+      timeline = changeCaption(drag.base, drag.id, { start: Math.max(0, drag.original + delta) });
+      render();
+      drawTitles();
+      return;
+    }
+    if (drag.kind === 'caption-trim') {
+      timeline = trimCaption(drag.base, drag.id, drag.edge, timeAtX(event.clientX));
+      render();
+      drawTitles();
+      return;
+    }
     if (drag.kind === 'title-move') {
       const delta = (event.clientX - drag.startX) / pps;
       if (!drag.moved && Math.abs(event.clientX - drag.startX) < DRAG_START_PX) return;
@@ -1713,7 +1924,7 @@ export function createEditView(host: EditHost) {
       render();
       return;
     }
-    if ((finished.kind === 'music-move' || finished.kind === 'title-move' || finished.kind === 'blur-move') && !finished.moved) {
+    if ((finished.kind === 'music-move' || finished.kind === 'title-move' || finished.kind === 'blur-move' || finished.kind === 'caption-move') && !finished.moved) {
       render();
       return;
     }
@@ -1891,6 +2102,86 @@ export function createEditView(host: EditHost) {
   });
   $('edit-title-remove').addEventListener('click', removeSelected);
   $('edit-blur-remove').addEventListener('click', removeSelected);
+
+  const selectedCaption = () => timeline.captions.find(c => c.id === selected) ?? null;
+  /** Typing or dragging a slider changes the preview straight away, and counts as one change for undo. */
+  let captionBase: Timeline | null = null;
+  const captionField = (id: string, apply: (input: HTMLInputElement, c: Caption) => Timeline) => {
+    const input = $<HTMLInputElement>(id);
+    input.addEventListener('input', () => {
+      const c = selectedCaption();
+      if (!c) return;
+      captionBase ??= timeline;
+      timeline = apply(input, c);
+      render();
+      drawTitles();
+    });
+    input.addEventListener('change', () => {
+      if (captionBase && timeline !== captionBase) commit(timeline, captionBase);
+      captionBase = null;
+    });
+  };
+  captionField('edit-caption-text', (input, c) => changeCaption(timeline, c.id, { text: input.value }));
+  captionField('edit-caption-start', (input, c) => changeCaption(timeline, c.id, { start: Math.max(0, Number(input.value) || 0) }));
+  captionField('edit-caption-length', (input, c) => changeCaption(timeline, c.id, { length: Number(input.value) || 0 }));
+  captionField('edit-caption-size', input => setCaptionStyle(timeline, { size: Number(input.value) / 1000 }));
+  captionField('edit-caption-x', input => setCaptionStyle(timeline, { x: Number(input.value) / 100 }));
+  captionField('edit-caption-y', input => setCaptionStyle(timeline, { y: Number(input.value) / 100 }));
+  // Enter goes to the next subtitle, as when working down a list. Shift+Enter starts a new line.
+  $('edit-caption-text').addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.shiftKey) return;
+    event.preventDefault();
+    (event.target as HTMLElement).dispatchEvent(new Event('change'));
+    $('edit-caption-next').click();
+  });
+  const stepCaption = (by: number) => {
+    const c = selectedCaption();
+    if (!c) return;
+    const order = [...timeline.captions].sort((a, b) => a.start - b.start);
+    const next = order[order.findIndex(o => o.id === c.id) + by];
+    if (next) {
+      pickCaption(next);
+      if (document.activeElement?.id === 'edit-caption-text') $<HTMLTextAreaElement>('edit-caption-text').select();
+    }
+  };
+  $('edit-caption-prev').addEventListener('click', () => stepCaption(-1));
+  $('edit-caption-next').addEventListener('click', () => stepCaption(1));
+  $('edit-caption-remove').addEventListener('click', removeSelected);
+  $('edit-caption-clear').addEventListener('click', () => {
+    if (!timeline.captions.length || !window.confirm(`Remove all ${timeline.captions.length} subtitles?`)) return;
+    selected = null;
+    commit(setCaptions(timeline, []));
+  });
+  const showCaptions = (event: Event) => {
+    commit(setCaptionStyle(timeline, { show: (event.target as HTMLInputElement).checked }));
+    drawTitles();
+  };
+  $('edit-caption-show').addEventListener('change', showCaptions);
+  $('edit-captions-show').addEventListener('change', showCaptions);
+  $('edit-speech-find').addEventListener('click', () => void findSpeech());
+  $('edit-speech-cancel').addEventListener('click', () => void host.cancelSpeech());
+  host.onSpeechProgress(progress => {
+    const bar = $<HTMLProgressElement>('edit-speech-progress');
+    if (progress.stage === 'download') {
+      bar.value = progress.fraction;
+      $('edit-speech-status').textContent = `Downloading the speech model, ${Math.round(progress.fraction * 100)}%. This only happens once.`;
+    } else {
+      bar.value = (progress.clip + progress.fraction) / progress.count;
+      $('edit-speech-status').textContent = `Listening to clip ${progress.clip + 1} of ${progress.count}, ${Math.round(progress.fraction * 100)}%`;
+    }
+  });
+  const duckSpeech = async (event: Event) => {
+    const on = (event.target as HTMLInputElement).checked;
+    commit({ ...timeline, duckSpeech: on });
+    syncSounds();
+    // Dipping goes by the subtitles, so with none yet the clips are listened to first.
+    if (on && !timeline.captions.length) {
+      await loadSpeechModels();
+      if (!$<HTMLButtonElement>('edit-speech-find').disabled) void findSpeech();
+    }
+  };
+  $('edit-duck-speech').addEventListener('change', event => void duckSpeech(event));
+  $('edit-music-duck-speech').addEventListener('change', event => void duckSpeech(event));
   $('edit-add-blur').addEventListener('click', addBlurHere);
   const blurLayer = $('edit-blurs');
   blurLayer.addEventListener('pointerdown', onBlurDown);
@@ -2107,6 +2398,7 @@ export function createEditView(host: EditHost) {
       } else if (key === 's') split();
       else if (key === 't') addTitleHere();
       else if (key === 'b') addBlurHere();
+      else if (key === 'c') addCaptionHere();
       else if (key === 'r') void toggleRecording();
       else if (key === 'delete' || key === 'backspace') removeSelected();
       else if (key === ',' || key === 'arrowleft') frameStep(event.shiftKey ? -10 : -1);
@@ -2122,6 +2414,7 @@ export function createEditView(host: EditHost) {
     show(): void {
       visible = true;
       void listMicrophones();
+      void loadSpeechModels();
       if (!myStyles.length) void loadStyles();
       renderBin();
       prepareAll();
@@ -2144,7 +2437,7 @@ export function createEditView(host: EditHost) {
     redraw: () => { if (visible) drawTitles(); },
     addMusic: (path: string, at = time) => addMusicFile(path, at),
     restore(saved: Timeline): void {
-      timeline = { ...saved, blurs: saved.blurs ?? [] };
+      timeline = { ...saved, blurs: saved.blurs ?? [], captions: saved.captions ?? [], captionStyle: saved.captionStyle ?? DEFAULT_CAPTION_STYLE, duckSpeech: saved.duckSpeech ?? false };
       past = [];
       future = [];
       selected = null;

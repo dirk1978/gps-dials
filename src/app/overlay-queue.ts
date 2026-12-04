@@ -112,6 +112,9 @@ export async function renderBatch(workerPath: string, batch: OverlayBatch, repor
 export interface VideoItem {
   /** Titles over this stretch, from the Edit tab. */
   titles?: VideoJob['titles'];
+  blurs?: VideoJob['blurs'];
+  captions?: VideoJob['captions'];
+  captionStyle?: VideoJob['captionStyle'];
   /** Makes this stretch a transition from the end of another piece. */
   transition?: VideoJob['transition'];
   clip: string;
@@ -134,6 +137,8 @@ export interface VideoBatch {
   music?: MusicItem[];
   voice?: MusicItem[];
   duck?: number;
+  /** Where people in the clips talk, for the music to dip under. */
+  speech?: { start: number; end: number }[];
   clipVolume?: number;
 }
 
@@ -225,6 +230,7 @@ export async function exportVideo(workerPath: string, asked: VideoBatch, report:
             music: batch.music!,
             voice: batch.voice ?? [],
             duck: batch.duck ?? 0,
+            speech: batch.speech ?? [],
             duration: batch.items.reduce((sum, i) => sum + i.to - i.from, 0),
             output: partial,
           }));

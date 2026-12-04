@@ -6,6 +6,7 @@
 
 import { DEFAULT_TITLE_S, MIN_TITLE_S, TITLE_TEMPLATES, normaliseStyle, type TitleItem, type TitleStyle } from './titles.ts';
 import { DEFAULT_BLUR_S, DEFAULT_STRENGTH, MIN_BLUR_S, normaliseBlur, tidyBlur, type BlurItem } from './blur.ts';
+import { DEFAULT_CAPTION_STYLE, MIN_CAPTION_S, speechSpans, tidyCaption, tidyCaptionStyle, type Caption, type CaptionStyle } from './captions.ts';
 
 /** How one piece gives way to the next. The names are ffmpeg's, which draws them in the export. */
 export type TransitionKind = 'fade' | 'fadeblack' | 'fadewhite' | 'wipeleft' | 'wiperight' | 'slideleft' | 'slideup' | 'circleopen';
@@ -197,9 +198,14 @@ export interface Timeline {
   clipVolume: number;
   /** Blurred boxes over the picture, on their own track. */
   blurs: BlurItem[];
+  /** Subtitles, found from the clips' speech and corrected by hand, on their own track. */
+  captions: Caption[];
+  captionStyle: CaptionStyle;
+  /** Whether the music also dips while someone in the clips is talking, going by the subtitles. */
+  duckSpeech: boolean;
 }
 
-export const EMPTY_TIMELINE: Timeline = { pieces: [], music: [], voice: [], duck: 0.7, titles: [], clipVolume: 1, blurs: [] };
+export const EMPTY_TIMELINE: Timeline = { pieces: [], music: [], voice: [], duck: 0.7, titles: [], clipVolume: 1, blurs: [], captions: [], captionStyle: DEFAULT_CAPTION_STYLE, duckSpeech: false };
 export const MIN_PIECE_S = 0.2;
 export const DEFAULT_FADE_S = 2;
 export const DEFAULT_TRANSITION_S = 1;
@@ -333,7 +339,7 @@ export function splitAt(t: Timeline, time: number): Timeline {
 }
 
 export function removeItem(t: Timeline, id: string): Timeline {
-  return { ...t, pieces: t.pieces.filter(p => p.id !== id), music: t.music.filter(m => m.id !== id), voice: t.voice.filter(m => m.id !== id), titles: t.titles.filter(m => m.id !== id), blurs: (t.blurs ?? []).filter(b => b.id !== id) };
+  return { ...t, pieces: t.pieces.filter(p => p.id !== id), music: t.music.filter(m => m.id !== id), voice: t.voice.filter(m => m.id !== id), titles: t.titles.filter(m => m.id !== id), blurs: (t.blurs ?? []).filter(b => b.id !== id), captions: (t.captions ?? []).filter(c => c.id !== id) };
 }
 
 /** Moves a piece so it ends up at `to` in the list as it is after the piece is taken out. */
@@ -390,13 +396,63 @@ export function addVoice(t: Timeline, file: { path: string; name: string; durati
 export function duckGain(t: Timeline, time: number): number {
   if (t.duck <= 0) return 1;
   let under = 0;
-  for (const v of t.voice) {
-    const end = v.start + musicLength(v);
-    const rampIn = clamp((time - (v.start - DUCK_RAMP_S)) / DUCK_RAMP_S, 0, 1);
-    const rampOut = clamp((end + DUCK_RAMP_S - time) / DUCK_RAMP_S, 0, 1);
+  for (const s of duckSpans(t)) {
+    const rampIn = clamp((time - (s.start - DUCK_RAMP_S)) / DUCK_RAMP_S, 0, 1);
+    const rampOut = clamp((s.end + DUCK_RAMP_S - time) / DUCK_RAMP_S, 0, 1);
     under = Math.max(under, Math.min(rampIn, rampOut));
   }
   return 1 - t.duck * under;
+}
+
+export type Span = { start: number; end: number };
+
+/** Joins stretches that overlap or nearly touch, so ramps between them never meet. Sorted, none overlapping. */
+export function joinSpans(spans: Span[], gap = DUCK_RAMP_S * 2): Span[] {
+  const out: Span[] = [];
+  for (const s of [...spans].sort((a, b) => a.start - b.start)) {
+    const last = out.at(-1);
+    if (last && s.start - last.end <= gap) last.end = Math.max(last.end, s.end);
+    else out.push({ ...s });
+  }
+  return out;
+}
+
+/** Where the music dips: under each voiceover and, if asked, while people in the clips talk. */
+export function duckSpans(t: Timeline): Span[] {
+  const voice = t.voice.map(v => ({ start: v.start, end: v.start + musicLength(v) }));
+  return joinSpans([...voice, ...(t.duckSpeech ? speechSpans(t.captions ?? []) : [])]);
+}
+
+/** Replaces every subtitle, as finding speech again does. */
+export function setCaptions(t: Timeline, captions: Caption[]): Timeline {
+  return { ...t, captions: captions.map(tidyCaption) };
+}
+
+/** A blank subtitle to type into, a couple of seconds long. */
+export function addCaption(t: Timeline, start: number, text = ''): Timeline {
+  return { ...t, captions: [...(t.captions ?? []), tidyCaption({ id: newId('c'), start, length: 2.5, text })] };
+}
+
+export function changeCaption(t: Timeline, id: string, change: Partial<Omit<Caption, 'id'>>): Timeline {
+  return { ...t, captions: (t.captions ?? []).map(c => (c.id === id ? tidyCaption({ ...c, ...change }) : c)) };
+}
+
+/** Moves one end of a subtitle. Moving the start keeps the end where it was. */
+export function trimCaption(t: Timeline, id: string, edge: 'from' | 'to', timelineTime: number): Timeline {
+  return {
+    ...t,
+    captions: (t.captions ?? []).map(c => {
+      if (c.id !== id) return c;
+      const end = c.start + c.length;
+      if (edge === 'to') return tidyCaption({ ...c, length: timelineTime - c.start });
+      const start = clamp(timelineTime, 0, end - MIN_CAPTION_S);
+      return tidyCaption({ ...c, start, length: end - start });
+    }),
+  };
+}
+
+export function setCaptionStyle(t: Timeline, change: Partial<CaptionStyle>): Timeline {
+  return { ...t, captionStyle: tidyCaptionStyle({ ...(t.captionStyle ?? DEFAULT_CAPTION_STYLE), ...change }) };
 }
 
 /**
@@ -532,5 +588,11 @@ export function normaliseTimeline(raw: unknown): Timeline {
       id: String(m.id || newId('t')), start: m.start, length: m.length, text: String(m.text ?? ''), subtitle: String(m.subtitle ?? ''), style: normaliseStyle(m.style),
     }));
   const blurs = (Array.isArray(t.blurs) ? t.blurs : []).flatMap(b => normaliseBlur(b, newId('b')) ?? []);
-  return { pieces, music, voice, duck: finite(t.duck) ? clamp(t.duck, 0, 1) : EMPTY_TIMELINE.duck, titles, clipVolume: finite(t.clipVolume) ? clamp(t.clipVolume, 0, 1) : 1, blurs };
+  const captions = (Array.isArray(t.captions) ? t.captions : [])
+    .filter(c => c && finite(c.start) && finite(c.length))
+    .map(c => tidyCaption({ id: String(c.id || newId('c')), start: c.start, length: c.length, text: String(c.text ?? '') }));
+  return {
+    pieces, music, voice, duck: finite(t.duck) ? clamp(t.duck, 0, 1) : EMPTY_TIMELINE.duck, titles, clipVolume: finite(t.clipVolume) ? clamp(t.clipVolume, 0, 1) : 1, blurs,
+    captions, captionStyle: tidyCaptionStyle(t.captionStyle), duckSpeech: t.duckSpeech === true,
+  };
 }

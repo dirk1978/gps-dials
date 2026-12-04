@@ -13,6 +13,7 @@ import { DEFAULT_UPDATE_HZ, clipGeometry, overlayFrame, registerFonts } from './
 import type { Template } from './template.ts';
 import { framingFilter, pictureChain, type Size, type VideoSettings } from './video-settings.ts';
 import { blurFilters, type BlurItem } from '../edit/blur.ts';
+import { captionAt, captionBand, drawCaption, type Caption, type CaptionCtx, type CaptionStyle } from '../edit/captions.ts';
 
 const AUDIO_ARGS = ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2'];
 const SAME_SOUND = 'aresample=48000,aformat=channel_layouts=stereo';
@@ -49,12 +50,17 @@ export interface VideoJob extends Source {
   blurs?: BlurItem[];
   /** Titles showing during this stretch: where each starts in it, how far into the title that is, and for how long. */
   titles?: { item: TitleItem; offset: number; into: number; length: number }[];
+  /** Subtitles showing during this stretch, with their start in its own time, and how they look. */
+  captions?: Caption[];
+  captionStyle?: CaptionStyle;
   /**
    * Makes this a transition: \`previous\` is the end of the piece going out, the same length as this
    * stretch, which is the start of the piece coming in.
    */
   transition?: { kind: TransitionKind; previous: Source };
 }
+
+const CAPTION_HZ = 10;
 
 const framesPerSecond = (fps: string) => {
   const [top, bottom] = fps.split('/').map(Number);
@@ -140,7 +146,7 @@ export async function renderVideo(job: VideoJob, onProgress: (fraction: number) 
   }
 
   // Each title is drawn only over the part of the frame it moves through, at the full frame rate, so its motion is smooth.
-  if (job.titles?.length) registerFonts();
+  if (job.titles?.length || job.captions?.length) registerFonts();
   const measure = createCanvas(16, 16).getContext('2d') as unknown as TitleCtx;
   for (const [k, part] of (job.titles ?? []).entries()) {
     const logo = await picture(part.item.style.logo);
@@ -157,6 +163,26 @@ export async function renderVideo(job: VideoJob, onProgress: (fraction: number) 
     const titled = `[titled${k}]`;
     chains.push(`${shown}[${input}:v]overlay=${box.x}:${box.y}:eof_action=pass${titled}`);
     shown = titled;
+  }
+  // Subtitles go on top of everything. One stream for all of them, covering only their band, ten
+  // times a second, which is plenty for words that change every second or two.
+  if (job.captions?.length && job.captionStyle) {
+    const style = job.captionStyle;
+    const band = captionBand(size.width, size.height, style);
+    const captions = job.captions;
+    const input = addFeed({
+      width: band.w, height: band.h, frames: Math.ceil(duration * CAPTION_HZ),
+      draw: (ctx, i) => {
+        const caption = captionAt(captions, i / CAPTION_HZ);
+        if (!caption) return;
+        ctx.save();
+        ctx.translate(-band.x, -band.y);
+        drawCaption(ctx as unknown as CaptionCtx, caption.text, size.width, size.height, style);
+        ctx.restore();
+      },
+    }, String(CAPTION_HZ));
+    chains.push(`${shown}[${input}:v]overlay=${band.x}:${band.y}:eof_action=pass[captioned]`);
+    shown = '[captioned]';
   }
   chains.push(`${shown}null[out]`);
 
