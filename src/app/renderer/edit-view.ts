@@ -88,6 +88,8 @@ const MIN_PPS = 0.5;
 const MAX_PPS = 400;
 /** Music further out of step with the picture than this is put back in step. */
 const MUSIC_DRIFT_S = 0.15;
+/** How far a playing clip's picture can drift from the playback clock before it's moved to catch up. */
+const VIDEO_DRIFT_S = 0.25;
 const HISTORY_LIMIT = 200;
 const TICK_STEPS = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200];
 
@@ -1164,6 +1166,7 @@ export function createEditView(host: EditHost) {
     showPlayer(active);
     $('edit-play').textContent = 'Pause';
     await players[active].play().catch(() => {});
+    clock = { at: performance.now(), time };
     preloadNext();
     requestAnimationFrame(tick);
   }
@@ -1171,6 +1174,7 @@ export function createEditView(host: EditHost) {
   function pause(): void {
     playing = false;
     tailClock = null;
+    clock = null;
     clearBlend();
     if (recorder && recorder.state === 'recording') recorder.stop();
     players.forEach(p => p.pause());
@@ -1182,6 +1186,11 @@ export function createEditView(host: EditHost) {
   function inTail(): boolean {
     return time >= videoLength(timeline) && duration(timeline) > videoLength(timeline) + 0.05;
   }
+
+  /** When playback started, on the page's clock, and from where on the timeline. */
+  let clock: { at: number; time: number } | null = null;
+  /** When a lagging picture was last moved to catch up, so a clip still loading isn't sought again every frame. */
+  let lastCatchUp = 0;
 
   /** When the black after the last clip started playing, on the page's clock, or null while the clips play. */
   let tailClock: number | null = null;
@@ -1221,8 +1230,21 @@ export function createEditView(host: EditHost) {
     }
     const fps = previews.get(piece.path)?.fps || 50;
     const starts = pieceStarts(timeline);
-    time = starts[playingIndex] + clamp(player.currentTime - piece.from, 0, pieceLength(piece));
-    if (player.currentTime >= piece.to - 0.5 / fps || player.ended) advance();
+    const start = starts[playingIndex];
+    const length = pieceLength(piece);
+    // Playback runs by the clock, and the picture follows it. Going by the picture instead held
+    // the playhead still whenever the next clip took a moment to start after a cut, and the music,
+    // still playing, was pulled back to match: a skip, mostly the first time through each cut.
+    const pictured = start + clamp(player.currentTime - piece.from, 0, length);
+    const clocked = clock ? clock.time + (performance.now() - clock.at) / 1000 : pictured;
+    time = clamp(clocked, start, start + length);
+    const now = performance.now();
+    if (Math.abs(pictured - time) > VIDEO_DRIFT_S && !player.seeking && player.readyState >= 2 && now - lastCatchUp > 500) {
+      lastCatchUp = now;
+      player.currentTime = piece.from + (time - start);
+    }
+    // The clock says when to cut, even if a picture ends a moment early.
+    if (clocked >= start + length - 0.5 / fps) advance();
     syncSounds();
     if (playing) blendStep();
     placeAll();
@@ -2195,7 +2217,52 @@ export function createEditView(host: EditHost) {
     render();
   }
 
+  /** The last pointer move of a drag, replayed as the timeline scrolls under a pointer held near its edge. */
+  let lastMove: PointerEvent | null = null;
+  let scrolling = false;
+  /** When the pointer reached the edge, so holding it there scrolls faster and faster. */
+  let edgeSince = 0;
+
+  /**
+   * Scrolls the timeline while something is dragged near its left or right edge, faster the closer
+   * it is, so a clip or song can be taken somewhere off screen.
+   */
+  function autoScroll(): void {
+    if (!drag || !lastMove || drag.kind === 'zoom' || drag.kind === 'seek') {
+      scrolling = false;
+      return;
+    }
+    const scroller = $('edit-timeline');
+    const box = scroller.getBoundingClientRect();
+    const zone = 60;
+    const into = lastMove.clientX < box.left + zone ? lastMove.clientX - (box.left + zone)
+      : lastMove.clientX > box.right - zone ? lastMove.clientX - (box.right - zone) : 0;
+    if (into === 0) {
+      scrolling = false;
+      edgeSince = 0;
+      return;
+    }
+    if (!edgeSince) edgeSince = performance.now();
+    const held = (performance.now() - edgeSince) / 1000;
+    const before = scroller.scrollLeft;
+    scroller.scrollLeft = before + Math.sign(into) * Math.min(24, 3 + Math.abs(into) / 3) * Math.min(8, 1 + held * 1.5);
+    const moved = scroller.scrollLeft - before;
+    if (moved !== 0) {
+      // Drags that go by how far the pointer has moved count the scroll as moving too.
+      if ('startX' in drag) drag.startX -= moved;
+      onPointerMove(lastMove);
+    }
+    requestAnimationFrame(autoScroll);
+  }
+
   function onPointerMove(event: PointerEvent): void {
+    if (drag) {
+      lastMove = event;
+      if (!scrolling) {
+        scrolling = true;
+        requestAnimationFrame(autoScroll);
+      }
+    }
     if (!drag) {
       const hit = pieceAt(event.target);
       const envelope = (event.target as Element).closest?.('.edit-env') as SVGElement | null;
