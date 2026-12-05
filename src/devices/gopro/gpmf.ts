@@ -265,7 +265,7 @@ export function cameraSettings(payloads: GpmfPayload[]): ClipSensors | null {
 
 /** Returns the index of the telemetry stream, or null if the clip has none. */
 export function findGpmfStream(clip: string): number | null {
-  const csv = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=index,codec_tag_string', '-of', 'csv=p=0', clip]).toString();
+  const csv = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=index,codec_tag_string', '-of', 'csv=p=0', clip], { windowsHide: true }).toString();
   for (const line of csv.trim().split(/\r?\n/)) {
     const [index, tag] = line.split(',');
     if (tag === 'gpmd') return Number(index);
@@ -280,12 +280,12 @@ export function readPayloads(clip: string): GpmfPayload[] {
   if (cached?.clip === clip) return cached.payloads;
   const stream = findGpmfStream(clip);
   if (stream == null) return [];
-  const csv = execFileSync('ffprobe', ['-v', 'error', '-select_streams', String(stream), '-show_entries', 'packet=pts_time,duration_time,size', '-of', 'csv=p=0', clip], { maxBuffer: 1 << 27 }).toString();
+  const csv = execFileSync('ffprobe', ['-v', 'error', '-select_streams', String(stream), '-show_entries', 'packet=pts_time,duration_time,size', '-of', 'csv=p=0', clip], { windowsHide: true, maxBuffer: 1 << 27 }).toString();
   const packets = csv.trim().split(/\r?\n/).map(line => {
     const [t, duration, size] = line.split(',').map(Number);
     return { t, duration, size };
   });
-  const data = execFileSync('ffmpeg', ['-v', 'error', '-i', clip, '-map', `0:${stream}`, '-c', 'copy', '-f', 'data', '-'], { maxBuffer: 1 << 30 });
+  const data = execFileSync('ffmpeg', ['-v', 'error', '-i', clip, '-map', `0:${stream}`, '-c', 'copy', '-f', 'data', '-'], { windowsHide: true, maxBuffer: 1 << 30 });
   const payloads = parsePayloads(data, packets);
   cached = { clip, payloads };
   return payloads;

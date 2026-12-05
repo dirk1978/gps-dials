@@ -38,7 +38,7 @@ let supported: Promise<boolean> | null = null;
 /** Whether this ffmpeg can find speech. The Mac build's can't. */
 export function speechSupported(): Promise<boolean> {
   supported ??= new Promise(resolve => {
-    execFile('ffmpeg', ['-hide_banner', '-h', 'filter=whisper'], (error, stdout) => resolve(!error && /whisper AVOptions/i.test(stdout)));
+    execFile('ffmpeg', ['-hide_banner', '-h', 'filter=whisper'], { windowsHide: true }, (error, stdout) => resolve(!error && /whisper AVOptions/i.test(stdout)));
   });
   return supported;
 }
@@ -101,7 +101,7 @@ export async function listen(
     `whisper=model=${MODELS_DIR}/${model.file}:language=${language}:queue=${QUEUE_S}:destination=${partial}:format=json`,
   ].join(',');
   await new Promise<void>((resolve, reject) => {
-    const ffmpeg = spawn('ffmpeg', ['-v', 'error', '-nostats', '-progress', 'pipe:1', '-i', clip, '-vn', '-af', filter, '-f', 'null', '-'], { cwd: root, signal });
+    const ffmpeg = spawn('ffmpeg', ['-v', 'error', '-nostats', '-progress', 'pipe:1', '-i', clip, '-vn', '-af', filter, '-f', 'null', '-'], { windowsHide: true, cwd: root, signal });
     let errors = '';
     ffmpeg.stderr.on('data', (chunk: Buffer) => { errors = (errors + chunk.toString()).slice(-2000); });
     ffmpeg.stdout.on('data', (chunk: Buffer) => {

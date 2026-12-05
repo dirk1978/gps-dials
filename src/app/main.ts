@@ -86,7 +86,7 @@ async function serveProxy(request: Request): Promise<Response> {
 }
 
 function probe(clip: string): { duration: number; fps: number } {
-  const out = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=r_frame_rate:format=duration', '-of', 'json', clip]).toString();
+  const out = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=r_frame_rate:format=duration', '-of', 'json', clip], { windowsHide: true }).toString();
   const info = JSON.parse(out);
   const [num, den] = info.streams[0].r_frame_rate.split('/').map(Number);
   return { duration: Number(info.format.duration), fps: num / (den || 1) };
@@ -141,7 +141,7 @@ function registerIpc(): void {
   // Music for the Edit tab, played straight from the file. Only sound files are served this way.
   ipcMain.handle('load-audio', (_event, path: string) => {
     if (!AUDIO_EXTENSIONS.includes(extname(path).slice(1).toLowerCase())) throw new Error('That isn\'t a music file GPS Dials can use.');
-    const out = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path]).toString();
+    const out = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path], { windowsHide: true }).toString();
     const duration = Number(out);
     if (!(duration > 0)) throw new Error('That music file has no sound GPS Dials can read.');
     const id = `a${proxies.size}`;
@@ -253,7 +253,7 @@ function registerIpc(): void {
   const facts = new Map<string, Omit<ClipFacts, 'seconds'>>();
   ipcMain.handle('clip-facts', (_event, clip: string) => {
     if (!facts.has(clip)) {
-      const out = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height,r_frame_rate,bit_rate:stream_side_data=rotation:format=bit_rate', '-of', 'json', clip]).toString();
+      const out = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height,r_frame_rate,bit_rate:stream_side_data=rotation:format=bit_rate', '-of', 'json', clip], { windowsHide: true }).toString();
       const info = JSON.parse(out);
       const stream = info.streams[0];
       const [top, bottom] = String(stream.r_frame_rate).split('/').map(Number);
@@ -308,7 +308,7 @@ function registerIpc(): void {
         const out = join(dir, `Voiceover ${stamp}.m4a`);
         writeFileSync(raw, Buffer.from(audio));
         try {
-          await promisify(execFile)('ffmpeg', ['-v', 'error', '-y', '-i', raw, '-c:a', 'aac', '-b:a', '192k', out]);
+          await promisify(execFile)('ffmpeg', ['-v', 'error', '-y', '-i', raw, '-c:a', 'aac', '-b:a', '192k', out], { windowsHide: true });
         } finally {
           rmSync(raw, { force: true });
         }

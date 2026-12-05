@@ -47,7 +47,7 @@ export async function clipStrip(preview: string, duration: number, rotation: num
       const k = next++;
       const at = ((k + 0.5) * duration) / frames;
       try {
-        const { stdout } = await run('ffmpeg', ['-v', 'error', '-ss', String(at), '-i', preview, '-frames:v', '1', '-vf', `${TURNS[turn] ?? ''}scale=-2:${THUMB_HEIGHT}`, '-f', 'image2pipe', '-c:v', 'mjpeg', '-'], { encoding: 'buffer', maxBuffer: 1 << 22 });
+        const { stdout } = await run('ffmpeg', ['-v', 'error', '-ss', String(at), '-i', preview, '-frames:v', '1', '-vf', `${TURNS[turn] ?? ''}scale=-2:${THUMB_HEIGHT}`, '-f', 'image2pipe', '-c:v', 'mjpeg', '-'], { windowsHide: true, encoding: 'buffer', maxBuffer: 1 << 22 });
         shots[k] = stdout;
       } catch {
         // A frame that can't be read stays blank.
@@ -88,7 +88,7 @@ const waves = new Map<string, number[]>();
 export async function waveform(path: string): Promise<number[]> {
   const known = waves.get(path);
   if (known) return known;
-  const { stdout } = await run('ffmpeg', ['-v', 'error', '-i', path, '-ac', '1', '-ar', String(WAVE_RATE), '-f', 's16le', '-'], { encoding: 'buffer', maxBuffer: 1 << 28 });
+  const { stdout } = await run('ffmpeg', ['-v', 'error', '-i', path, '-ac', '1', '-ar', String(WAVE_RATE), '-f', 's16le', '-'], { windowsHide: true, encoding: 'buffer', maxBuffer: 1 << 28 });
   const samples = new Int16Array(stdout.buffer, stdout.byteOffset, Math.floor(stdout.byteLength / 2));
   const result = peaks(samples, Math.min(MAX_PEAKS, Math.max(PEAKS, Math.round((samples.length / WAVE_RATE) * PEAKS_PER_SECOND))));
   waves.set(path, result);

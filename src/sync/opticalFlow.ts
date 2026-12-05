@@ -47,9 +47,9 @@ export async function imageYawRate(clip: string, hz: number, upsideDown = false,
   const ffmpeg = spawn('ffmpeg', [
     '-v', 'error', '-hwaccel', 'auto', '-i', clip, '-map', '0:v:0',
     '-vf', `${turn}fps=${FPS},scale=${WIDTH}:${HEIGHT},format=gray`, '-f', 'rawvideo', '-',
-  ], { stdio: ['ignore', 'pipe', 'inherit'] });
+  ], { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
 
-  const duration = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', clip]).toString());
+  const duration = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', clip], { windowsHide: true }).toString());
   const expected = Math.max(1, duration * FPS);
   const frameSize = WIDTH * HEIGHT;
   const shifts: number[] = [];

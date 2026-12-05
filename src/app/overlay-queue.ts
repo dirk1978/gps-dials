@@ -149,7 +149,7 @@ export interface VideoBatch {
 }
 
 function sourceKbps(clip: string): number {
-  const bits = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=bit_rate', '-of', 'csv=p=0', clip]).toString();
+  const bits = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=bit_rate', '-of', 'csv=p=0', clip], { windowsHide: true }).toString();
   return Number(bits) / 1000 || 20000;
 }
 
@@ -164,7 +164,7 @@ export function planVideo(item: VideoItem, settings: VideoSettings) {
 }
 
 /** Joining and mixing copy gigabytes at 4K, so they run without holding up the window. */
-const ffmpeg = (args: string[]) => promisify(execFile)('ffmpeg', args, { maxBuffer: 16 * 1024 * 1024 });
+const ffmpeg = (args: string[]) => promisify(execFile)('ffmpeg', args, { windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
 
 /**
  * ffmpeg for a step that takes a while, telling how far through `length` seconds of video it is.

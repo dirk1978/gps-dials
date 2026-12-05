@@ -77,7 +77,7 @@ async function picture(dataUrl: string): Promise<Picture | null> {
 }
 
 function hasAudio(clip: string): boolean {
-  return execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', clip]).toString().trim() !== '';
+  return execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', clip], { windowsHide: true }).toString().trim() !== '';
 }
 
 /** A frame stream ffmpeg reads from us, and how to draw each frame of it. */
@@ -215,7 +215,7 @@ export async function renderVideo(job: VideoJob, onProgress: (fraction: number) 
     '-v', 'error', '-y', '-nostats', '-progress', 'pipe:1', ...inputs,
     '-filter_complex', chains.join(';'),
     '-map', '[out]', ...audio, ...job.encoderArgs, '-t', String(duration), '-movflags', '+faststart', partial,
-  ], { stdio: [feeds.length ? 'pipe' : 'ignore', 'pipe', 'pipe', ...feeds.slice(1).map(() => 'pipe' as const)] });
+  ], { windowsHide: true, stdio: [feeds.length ? 'pipe' : 'ignore', 'pipe', 'pipe', ...feeds.slice(1).map(() => 'pipe' as const)] });
   const pipes = feeds.map((_, k) => (k === 0 ? ffmpeg.stdin! : ffmpeg.stdio[2 + k] as Writable));
   // ffmpeg stops reading once it has enough, which isn't an error here.
   for (const pipe of pipes) pipe.on('error', () => {});

@@ -13,7 +13,7 @@ export type Rotation = 0 | 90 | 180 | 270;
 
 /** The clockwise turn the file asks for in its display matrix. */
 export function displayRotation(clip: string): Rotation {
-  const out = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream_side_data=rotation', '-of', 'csv=p=0', clip]).toString();
+  const out = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream_side_data=rotation', '-of', 'csv=p=0', clip], { windowsHide: true }).toString();
   const value = Number(out.match(/-?\d+/)?.[0] ?? 0);
   return (((-value % 360) + 360) % 360) as Rotation;
 }
@@ -43,7 +43,7 @@ async function grabFrame(clip: string, seconds: number, inputArgs: string[]): Pr
   const { stdout } = await run('ffmpeg', [
     '-v', 'error', ...inputArgs, '-ss', String(seconds), '-i', clip, '-map', '0:v:0', '-frames:v', '1',
     '-vf', `scale=${THUMB}:${THUMB},format=gray`, '-f', 'rawvideo', '-',
-  ], { encoding: 'buffer', maxBuffer: 1 << 20 });
+  ], { windowsHide: true, encoding: 'buffer', maxBuffer: 1 << 20 });
   return stdout.length === THUMB * THUMB ? stdout : null;
 }
 
@@ -53,7 +53,7 @@ async function grabFrame(clip: string, seconds: number, inputArgs: string[]): Pr
  */
 export async function isUpsideDown(clip: string, inputArgs: string[] = []): Promise<boolean> {
   if (inputArgs.length === 0 && displayRotation(clip) !== 0) return false;
-  const { stdout } = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', clip]);
+  const { stdout } = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', clip], { windowsHide: true });
   const duration = Number(stdout);
   const votes: number[] = [];
   for (let i = 0; i < SAMPLES; i++) {

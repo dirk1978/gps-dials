@@ -72,7 +72,7 @@ function works(encoder: H264Encoder): boolean {
     execFileSync('ffmpeg', [
       '-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=640x360:d=0.1', '-frames:v', '1',
       '-pix_fmt', 'yuv420p', ...encoder.args, '-f', 'null', '-',
-    ], { stdio: 'ignore' });
+    ], { windowsHide: true, stdio: 'ignore' });
     return true;
   } catch {
     return false;

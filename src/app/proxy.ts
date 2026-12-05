@@ -68,7 +68,7 @@ export interface ProxyResult {
 
 function encode(attempt: Attempt, input: string, output: string, duration: number, onProgress: (fraction: number) => void): Promise<void> {
   return new Promise((resolve, reject) => {
-    const ffmpeg = spawn('ffmpeg', ['-v', 'error', '-y', '-progress', 'pipe:1', ...attempt.args(input), output], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const ffmpeg = spawn('ffmpeg', ['-v', 'error', '-y', '-progress', 'pipe:1', ...attempt.args(input), output], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let errors = '';
     ffmpeg.stderr.on('data', d => { errors += d; });
     ffmpeg.stdout.on('data', d => {

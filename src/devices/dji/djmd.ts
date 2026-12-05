@@ -81,7 +81,7 @@ function eachFrame(clip: string, visit: (data: Buffer, frame: Field, t: number) 
 
   const sizes = run('ffprobe', ['-v', 'error', '-select_streams', String(stream), '-show_entries', 'packet=size', '-of', 'csv=p=0', clip])
     .trim().split(/\r?\n/).map(s => parseInt(s, 10));
-  const data = execFileSync('ffmpeg', ['-v', 'error', '-i', clip, '-map', `0:${stream}`, '-c', 'copy', '-f', 'data', '-'], { maxBuffer: 1 << 30 });
+  const data = execFileSync('ffmpeg', ['-v', 'error', '-i', clip, '-map', `0:${stream}`, '-c', 'copy', '-f', 'data', '-'], { windowsHide: true, maxBuffer: 1 << 30 });
 
   let firstClock: bigint | null = null;
   let off = 0;
@@ -187,10 +187,10 @@ export function readDjmdSettings(clip: string): DjmdFrame[] {
 export function readDjmdProtocol(clip: string): string | null {
   const stream = findDjmdStream(clip);
   if (stream == null) return null;
-  const first = execFileSync('ffmpeg', ['-v', 'error', '-i', clip, '-map', `0:${stream}`, '-c', 'copy', '-frames:d', '1', '-f', 'data', '-'], { maxBuffer: 1 << 20 });
+  const first = execFileSync('ffmpeg', ['-v', 'error', '-i', clip, '-map', `0:${stream}`, '-c', 'copy', '-frames:d', '1', '-f', 'data', '-'], { windowsHide: true, maxBuffer: 1 << 20 });
   return first.toString('latin1').match(/dvtm_\w+\.proto/)?.[0] ?? null;
 }
 
 function run(cmd: string, args: string[]): string {
-  return execFileSync(cmd, args, { maxBuffer: 1 << 27 }).toString();
+  return execFileSync(cmd, args, { windowsHide: true, maxBuffer: 1 << 27 }).toString();
 }

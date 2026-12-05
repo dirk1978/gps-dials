@@ -41,7 +41,7 @@ export interface OverlayJob {
 
 /** Size and rate of the clip as it is displayed, so the overlay lines up in an editor. */
 export function clipGeometry(clip: string, extraRotation = 0): ClipGeometry {
-  const out = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,r_frame_rate,duration:stream_side_data=rotation:format=duration', '-of', 'json', clip]).toString();
+  const out = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,r_frame_rate,duration:stream_side_data=rotation:format=duration', '-of', 'json', clip], { windowsHide: true }).toString();
   const info = JSON.parse(out);
   const stream = info.streams[0];
   const fileRotation = Number(stream.side_data_list?.find((d: { rotation?: number }) => d.rotation != null)?.rotation ?? 0);
@@ -161,7 +161,7 @@ export async function renderOverlay(
   const ffmpeg = spawn('ffmpeg', [
     '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${width}x${height}`, '-framerate', String(hz), '-i', '-',
     ...encoderArgs(job.format, fps, duration), '-an', partial,
-  ], { stdio: ['pipe', 'ignore', 'pipe'] });
+  ], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
   let errors = '';
   ffmpeg.stderr.on('data', d => { errors += d; });
   const finished = new Promise<number>((resolve, reject) => {

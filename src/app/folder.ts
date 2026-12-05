@@ -64,7 +64,7 @@ function listFiles(dir: string, depth = 0): string[] {
 
 async function readClip(path: string): Promise<FolderClip | null> {
   try {
-    const { stdout } = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:format_tags=creation_time,encoder:stream=codec_tag_string', '-of', 'json', path]);
+    const { stdout } = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:format_tags=creation_time,encoder:stream=codec_tag_string', '-of', 'json', path], { windowsHide: true });
     const { format, streams } = JSON.parse(stdout);
     // Some phones leave out the time, so the file's own date stands in.
     const stated = Date.parse(format.tags?.creation_time) / 1000;
