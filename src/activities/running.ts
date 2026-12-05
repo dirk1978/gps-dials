@@ -1,4 +1,4 @@
-import { BOTTOM_DIAL, COUNTER_H, DIAL_H, DIAL_W, FOLLOW, LEFT, MAP_H, MAP_W, RIGHT_DIAL, layout } from './layout.ts';
+import { COUNTER_H, FOLLOW, LEFT, MAP_H, MAP_W, layout, type Spec } from './layout.ts';
 import type { ActivityDef } from './types.ts';
 
 export const running: ActivityDef = {
@@ -26,16 +26,28 @@ export const running: ActivityDef = {
     ['splitKm', 'counter'],
     ['splitMile', 'counter'],
   ],
+  // A map and a heart rate graph frame the top corners, with the numbers in one even strip along the
+  // bottom, keeping the middle clear for the runner. Pace is how runners read speed, so there's no
+  // speed dial saying the same thing. Cadence and power zones are set for cycling, so only heart rate
+  // changes colour.
   layout: layout('Running', [
     ['distance', 'map', LEFT, 0.025, MAP_W, MAP_H, { ...FOLLOW, mapZoom: 17.5 }],
-    ['distance', 'counter', 0.33, 0.025, 0.115, COUNTER_H],
-    ['rideTime', 'counter', 0.445, 0.025, 0.115, COUNTER_H],
-    ['ascent', 'counter', 0.56, 0.025, 0.115, COUNTER_H],
-    ['heartRate', 'dial', RIGHT_DIAL, 0.025, DIAL_W, DIAL_H],
-    ['pace', 'counter', LEFT, 0.84, 0.17, 0.135],
-    ['power', 'counter', 0.192, 0.84, 0.12, 0.135, {}, [{ channel: 'gradient', display: 'counter', style: { showSign: true } }]],
-    ['cadence', 'counter', 0.322, 0.84, 0.12, 0.135, { unit: 'spm', useZones: false }, [{ channel: 'averageSpeed', display: 'counter', style: { unit: 'kmh' } }]],
-    ['altitude', 'profile', 0.452, 0.84, 0.375, 0.135],
-    ['speed', 'dial', RIGHT_DIAL, BOTTOM_DIAL, DIAL_W, DIAL_H, { unit: 'kmh', max: 25 }],
+    ['heartRate', 'graph', 1 - LEFT - MAP_W, 0.025, MAP_W, MAP_H, { showValue: false }, [{ channel: 'altitude', display: 'graph', style: { graphAxis: 'distance', showValue: false } }]],
+    ...strip([
+      ['rideTime', 'counter'],
+      ['distance', 'counter'],
+      ['pace', 'counter'],
+      ['heartRate', 'counter', { useZones: true }, [{ channel: 'speed', display: 'counter' }]],
+      ['cadence', 'counter', { unit: 'spm', useZones: false }, [{ channel: 'ascent', display: 'counter' }]],
+      ['power', 'counter', { useZones: false }, [{ channel: 'ascent', display: 'counter' }, { channel: 'gradient', display: 'counter', style: { showSign: true } }]],
+    ]),
   ]),
+
 };
+
+/** Boxes of equal width across the bottom, edge to edge with a small gap between. */
+function strip(boxes: [Spec[0], Spec[1], Spec[6]?, Spec[7]?][]): Spec[] {
+  const gap = 0.006;
+  const width = (1 - 2 * LEFT - gap * (boxes.length - 1)) / boxes.length;
+  return boxes.map(([channel, display, style, instead], i) => [channel, display, LEFT + i * (width + gap), 0.975 - COUNTER_H, width, COUNTER_H, style, instead]);
+}
