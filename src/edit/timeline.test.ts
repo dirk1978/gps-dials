@@ -4,6 +4,7 @@ import { audibleMusic, duckExpression, mixArgs, pieceFadeFilter, pieceSoundFilte
 import {
   EMPTY_TIMELINE, MIN_PIECE_S, addMusic, addPieces, changeMusic, duration, locate, movePiece, musicGain, normaliseTimeline,
   pieceStarts, removeItem, splitAt, trimMusic, trimPiece, type Timeline, addTitle, changeTitle, trimTitle, pasteTitle, addBlur, trimBlur, pieceFades, fadeGain, volumeAt, setPieceFades, setVolumePoints, blendAt, sections, setTransition, transitionLength, addVoice, duckGain, DUCK_RAMP_S, setFraming, viewAt, endFade, addToBin, removeFromBin, follow,
+  setPieceDials,
 } from './timeline.ts';
 
 const three = (): Timeline => addPieces(EMPTY_TIMELINE, [
@@ -391,4 +392,13 @@ test('everything moves with its footage when clips are inserted, removed, moved 
 
   // Splitting moves nothing.
   assert.deepEqual(at(follow(t, splitAt(t, 12))), at(t));
+});
+
+test('dials can be turned off for one piece, and stay off when saved and opened', () => {
+  const t = normaliseTimeline({ pieces: [{ id: 'a', path: 'a.mp4', from: 0, to: 5 }, { id: 'b', path: 'b.mp4', from: 0, to: 5 }], music: [], titles: [] });
+  const off = setPieceDials(t, 'a', false);
+  assert.equal(off.pieces[0].dials, false);
+  assert.equal(off.pieces[1].dials, undefined);
+  assert.equal(normaliseTimeline(JSON.parse(JSON.stringify(off))).pieces[0].dials, false);
+  assert.equal(setPieceDials(off, 'a', true).pieces[0].dials, undefined);
 });

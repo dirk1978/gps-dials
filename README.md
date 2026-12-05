@@ -54,7 +54,7 @@ The **Edit** tab is a video editor built for ride footage, so you don't need ano
 - **Subtitles:** press **Find speech** and the app listens to your clips and writes subtitles from what's said, on your own computer, with nothing sent anywhere. Add your own with **Add subtitle** or C, correct the words, change the timing, and drag them on the picture to keep them clear of the dials and titles. The first time, it downloads a speech model of 74 to 465 MB, depending on the accuracy you pick. Finding speech works on Windows. It isn't available on Mac or Linux yet, but you can add subtitles by hand with C.
 - **Blurs:** press B to put a blur over a face or a number plate, drag and size it on the picture, and have it follow something that moves by setting where it is at a few moments.
 - **Crop and zoom:** frame any clip in, up to 4x, or have it zoom or pan slowly from one framing to another.
-- **Dials:** synced clips show their dials in the editor, exactly as the export draws them.
+- **Dials:** synced clips show their dials in the editor, exactly as the export draws them. Untick **Show the dials on this clip** in a clip's settings to leave them off a chat or a cutaway; they come back on the next clip.
 
 The Edit tab plays your clips from small preview copies, so cuts play straight through without a pause. The export uses the original footage.
 

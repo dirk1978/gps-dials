@@ -67,6 +67,8 @@ export interface Piece {
   fadeOut?: number;
   /** The clip's sound drawn up and down, in clip time so the points stay with the moments they belong to. None is as filmed. */
   volume?: VolumePoint[];
+  /** False to leave the dials off this piece, for a chat or a cutaway. Otherwise a synced clip shows them. */
+  dials?: boolean;
 }
 
 /**
@@ -125,6 +127,18 @@ export function setPieceFades(t: Timeline, id: string, fades: { fadeIn?: number;
 }
 
 /** Sets a piece's volume points, in order. None at all is the sound as filmed. */
+/** Shows or hides the dials on one piece. */
+export function setPieceDials(t: Timeline, id: string, show: boolean): Timeline {
+  return {
+    ...t,
+    pieces: t.pieces.map(p => {
+      if (p.id !== id) return p;
+      const { dials: _old, ...rest } = p;
+      return show ? rest : { ...rest, dials: false };
+    }),
+  };
+}
+
 export function setVolumePoints(t: Timeline, id: string, points: VolumePoint[]): Timeline {
   return {
     ...t,
@@ -655,6 +669,7 @@ export function normaliseTimeline(raw: unknown): Timeline {
       if (finite(p.fadeOut) && p.fadeOut > 0) framed.fadeOut = p.fadeOut;
       const points = Array.isArray(p.volume) ? tidyPoints(p.volume) : [];
       if (points.length) framed.volume = points;
+      if (p.dials === false) framed.dials = false;
       return framed;
     });
   const audio = (items: unknown, prefix: string, volume: number) => (Array.isArray(items) ? items as Partial<MusicItem>[] : [])

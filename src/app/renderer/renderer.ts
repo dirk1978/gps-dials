@@ -577,13 +577,13 @@ const exportView = createExportView({
           // A piece's own fades only fall at ends without a transition, so they're always this stretch's ends.
           const { fadeIn, fadeOut } = pieceFades(edit, s.index);
           return {
-            ...videoItem(piece.path, { from: s.from, to: s.to }), ...framed(piece, s.from), titles, blurs, ...captions,
+            ...videoItem(piece.path, { from: s.from, to: s.to }, piece), ...framed(piece, s.from), titles, blurs, ...captions,
             fade: pieceFadeFilter(length, fadeIn, fadeOut), sound: pieceSoundFilter(piece.volume, s.from, length, fadeIn, fadeOut),
           };
         }
         const before = edit.pieces[s.index - 1];
-        const previous = { ...videoItem(before.path, { from: before.to - length, to: before.to }), ...framed(before, before.to - length), sound: pieceSoundFilter(before.volume, before.to - length, length) };
-        return { ...videoItem(piece.path, { from: piece.from, to: piece.from + length }), ...framed(piece, piece.from), titles, blurs, ...captions, sound: pieceSoundFilter(piece.volume, piece.from, length), transition: { kind: s.transition, previous } };
+        const previous = { ...videoItem(before.path, { from: before.to - length, to: before.to }, before), ...framed(before, before.to - length), sound: pieceSoundFilter(before.volume, before.to - length, length) };
+        return { ...videoItem(piece.path, { from: piece.from, to: piece.from + length }, piece), ...framed(piece, piece.from), titles, blurs, ...captions, sound: pieceSoundFilter(piece.volume, piece.from, length), transition: { kind: s.transition, previous } };
       }), ...black];
     }
     const list = clipsForTrack().length ? clipsForTrack() : folderClips;
@@ -613,8 +613,9 @@ const exportView = createExportView({
   clock: seconds => clockText(seconds, true),
 });
 
-function videoItem(path: string, part: { from: number; to: number }): VideoItem {
-  const start = sessionResults.get(path)?.clipStart ?? (path === clip?.path ? clipStart : null);
+/** A stretch of a clip to export. A piece with its dials turned off goes out as if it weren't synced. */
+function videoItem(path: string, part: { from: number; to: number }, piece?: { dials?: boolean }): VideoItem {
+  const start = piece?.dials === false ? null : sessionResults.get(path)?.clipStart ?? (path === clip?.path ? clipStart : null);
   return { clip: path, clipStart: start, ...part, manualRotation: path === clip?.path ? manualRotation : manualRotations.get(path) ?? 0, autoRotate: $<HTMLInputElement>('auto-rotate').checked };
 }
 

@@ -1,5 +1,5 @@
 import {
-  DEFAULT_TRANSITION_S, EMPTY_TIMELINE, TRANSITIONS, addMusic, addPieces, addTitle, addVoice, pasteTitle, addBlur, changeBlur, trimBlur, pieceFades, fadeGain, volumeAt, setPieceFades, setVolumePoints, type VolumePoint, duckGain, blendAt, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
+  DEFAULT_TRANSITION_S, EMPTY_TIMELINE, TRANSITIONS, addMusic, addPieces, addTitle, addVoice, pasteTitle, addBlur, changeBlur, trimBlur, pieceFades, fadeGain, volumeAt, setPieceFades, setPieceDials, setVolumePoints, type VolumePoint, duckGain, blendAt, changeMusic, changeTitle, duration, locate, movePiece, musicGain, musicLength,
   MAX_ZOOM, WHOLE_FRAME, videoLength, pieceLength, pieceStarts, removeItem, setFraming, setTransition, splitAt, transitionLength, trimMusic, trimPiece, trimTitle, viewAt,
   type Framing, type View, addCaption, changeCaption, trimCaption, setCaptions, setCaptionStyle, newId,
   type MusicItem, type Piece, type Timeline, type TransitionKind, addToBin, removeFromBin, follow, type BinTrack,
@@ -502,7 +502,7 @@ export function createEditView(host: EditHost) {
     renderBlurs(cssWidth, cssHeight);
     if (!at && !inTail()) return;
     // The dials go under the titles, as they do in the export.
-    if (at && $<HTMLInputElement>('edit-show-dials').checked) {
+    if (at && at.piece.dials !== false && $<HTMLInputElement>('edit-show-dials').checked) {
       dialCtx.globalAlpha = blendAt(timeline, time) ? 1 : fadeGain(at.piece, pieceFades(timeline, at.index), at.clipTime);
       host.drawDials(dialCtx, width, height, at.piece.path, at.clipTime);
       dialCtx.globalAlpha = 1;
@@ -1521,7 +1521,8 @@ export function createEditView(host: EditHost) {
     block.style.setProperty('--hue', String(hue(piece.path)));
     if (piece.id === selected) block.classList.add('selected');
     if (!previews.has(piece.path)) block.classList.add('waiting');
-    block.title = `${nameOf(piece.path)}\n${host.clock(piece.from, true)} to ${host.clock(piece.to, true)} of the clip (${host.clock(pieceLength(piece), true)})`;
+    block.title = `${nameOf(piece.path)}\n${host.clock(piece.from, true)} to ${host.clock(piece.to, true)} of the clip (${host.clock(pieceLength(piece), true)})${piece.dials === false ? '\nNo dials on this clip' : ''}`;
+    block.classList.toggle('no-dials', piece.dials === false);
     wantStrip(piece.path);
     const strip = strips.get(piece.path);
     const clipLength = previews.get(piece.path)?.duration;
@@ -2035,6 +2036,8 @@ export function createEditView(host: EditHost) {
     $('edit-piece-fade-note').textContent = intoBlocked || outBlocked
       ? `The ${intoBlocked && outBlocked ? 'start and end have' : intoBlocked ? 'start has' : 'end has'} a transition, which takes the place of a fade there.`
       : 'The picture fades from and to black, dials too, and the sound with it. Titles stay on top.';
+    $<HTMLInputElement>('edit-piece-dials').checked = piece.dials !== false;
+    $('edit-piece-dials-note').textContent = piece.dials === false ? 'Off for this clip, in the preview and the export.' : '';
     const count = piece.volume?.length ?? 0;
     $('edit-piece-volume-note').textContent = count ? `${count} volume point${count === 1 ? '' : 's'}.` : 'As filmed.';
     $<HTMLButtonElement>('edit-piece-volume-clear').disabled = count === 0;
@@ -2602,6 +2605,9 @@ export function createEditView(host: EditHost) {
       commit(setPieceFades(timeline, selected, which === 'in' ? { fadeIn: value } : { fadeOut: value }));
     });
   }
+  $('edit-piece-dials').addEventListener('change', event => {
+    if (selected) commit(setPieceDials(timeline, selected, (event.target as HTMLInputElement).checked));
+  });
   $('edit-piece-volume-clear').addEventListener('click', () => {
     if (selected) commit(setVolumePoints(timeline, selected, []));
   });
