@@ -444,6 +444,41 @@ function meanHeading(values: (number | null)[], from: number, to: number): numbe
   return ((Math.atan2(x, y) * 180) / Math.PI + 360) % 360;
 }
 
+/**
+ * Longer than this between two points means the device was paused. Devices that only record when
+ * something changes still write a point every few seconds while moving.
+ */
+export const PAUSE_GAP_S = 15;
+const activeTimes = new WeakMap<TrackColumns, Float64Array>();
+
+/**
+ * How long the activity has been running at `time`, as the device's own timer counts it: it holds
+ * still while paused, and stops when the recording ends.
+ */
+export function activityTime(track: TrackColumns, time: number): number {
+  const t = track.t;
+  if (t.length === 0 || time <= t[0]) return 0;
+  let active = activeTimes.get(track);
+  if (!active) {
+    active = new Float64Array(t.length);
+    for (let i = 1; i < t.length; i++) {
+      const gap = t[i] - t[i - 1];
+      active[i] = active[i - 1] + (gap > PAUSE_GAP_S ? 0 : gap);
+    }
+    activeTimes.set(track, active);
+  }
+  if (time >= t[t.length - 1]) return active[t.length - 1];
+  let lo = 0;
+  let hi = t.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (t[mid] <= time) lo = mid;
+    else hi = mid;
+  }
+  // Within a pause the timer waits at the last point.
+  return t[hi] - t[lo] > PAUSE_GAP_S ? active[lo] : active[lo] + (time - t[lo]);
+}
+
 /** A base-unit value at `time`, averaged over `smoothing` seconds when asked. */
 export function seriesValue(data: OverlayData, channel: ChannelId, time: number, smoothing = 0): number | null {
   const values = data.series[channel];

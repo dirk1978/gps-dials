@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { TrackColumns } from '../sync/timeline.ts';
 import { channelDef, formatValue, readChannel } from './channels.ts';
-import { prepareOverlayData, seriesValue, timeAtDistance } from './data.ts';
+import { activityTime, prepareOverlayData, seriesValue, timeAtDistance } from './data.ts';
 
 /** Heading north at about 11 m a point, climbing 1 m per point. */
 const track: TrackColumns = {
@@ -213,4 +213,16 @@ test('a lap keeps its true average speed and pace', () => {
   assert.equal(lapAverage(data, 'pace', lap), 0.25);
   assert.equal(lapAverage(data, 'heartRate', lap), 110);
   assert.equal(lapAverage(data, 'power', lap), null);
+});
+
+test('activity time holds during a pause and stops when the recording ends', () => {
+  // Points every second for 60 s, a 5-minute pause, then 30 s more.
+  const t = [...Array.from({ length: 61 }, (_, i) => 1000 + i), ...Array.from({ length: 31 }, (_, i) => 1360 + i)];
+  const track = { t, lat: t.map(() => 52), lon: t.map(() => -2) } as unknown as TrackColumns;
+  assert.equal(activityTime(track, 900), 0);
+  assert.equal(activityTime(track, 1030.5), 30.5);
+  assert.equal(activityTime(track, 1200), 60, 'paused');
+  assert.equal(activityTime(track, 1370), 70, 'running again');
+  assert.equal(activityTime(track, 1390), 90, 'at the finish');
+  assert.equal(activityTime(track, 1500), 90, 'after the finish');
 });

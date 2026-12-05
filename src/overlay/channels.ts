@@ -1,5 +1,5 @@
 import type { ClipSensors } from '../devices/types.ts';
-import { sensorValue, seriesValue, type OverlayData } from './data.ts';
+import { activityTime, sensorValue, seriesValue, type OverlayData } from './data.ts';
 import { DEFAULT_RIDER, defaultZones, type Rider } from './zones.ts';
 
 export type ChannelId =
@@ -119,7 +119,7 @@ function zoneNumber(source: ChannelId, value: number | null, rider: Rider): numb
 
 /** A channel's value at `time`, in the unit asked for. */
 export function readChannel(data: OverlayData, def: ChannelDef, unitId: string | undefined, time: number, clip: TimeContext, smoothing = 0): number | null {
-  if (def.id === 'rideTime') return Math.max(0, time - data.track.t[0]);
+  if (def.id === 'rideTime') return activityTime(data.track, time);
   if (def.id === 'clipTime') return Math.max(0, time - clip.clipStart);
   if (def.id === 'timeOfDay' || def.id === 'date') return time;
   if (def.id === 'heartZone') return zoneNumber('heartRate', seriesValue(data, 'heartRate', time, smoothing), clip.rider ?? DEFAULT_RIDER);
