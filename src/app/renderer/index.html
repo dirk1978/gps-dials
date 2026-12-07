@@ -133,6 +133,8 @@
         <h2 id="edit-bin-count">Clips</h2>
         <div class="button-row edit-bin-tools">
           <button id="edit-add-all" title="Put every clip on the timeline in the order they were filmed">Add all to timeline</button>
+          <button id="edit-add-video" title="Add video files that aren't in the folder, such as a screen or webcam recording">Add video</button>
+          <button id="edit-record-screen" title="Record your screen, and your webcam and microphone, into two files ready to edit">● Record screen</button>
           <button id="edit-add-music" title="Put music files in the music bin, several at once if you like. You can also drop music files onto the music track.">Add music</button>
           <button id="edit-library-open" title="Browse free music you can use in any video, and keep what you like in the music bin">Free music</button>
           <button id="edit-add-title" title="Add a title at the playhead (T)">Add title</button>
@@ -152,6 +154,7 @@
           <div class="edit-layer"><video id="edit-video-a" preload="auto"></video></div>
           <div class="edit-layer"><video id="edit-video-b" preload="auto"></video></div>
           <canvas id="edit-dials" aria-hidden="true"></canvas>
+          <div id="edit-insets" class="edit-insets"></div>
           <div id="edit-blurs" class="edit-blurs"></div>
           <canvas id="edit-titles" aria-label="Titles"></canvas>
           <div id="edit-empty" class="empty">Add clips to the timeline to start editing</div>
@@ -323,6 +326,34 @@
             <button id="edit-caption-clear" title="Remove every subtitle">Remove all</button>
           </div>
         </div>
+        <div id="edit-inset-panel" hidden>
+          <div class="edit-panel-head"><button class="edit-done" title="Back to sound and shortcuts (Esc)">&#8592; Done</button><h2>Picture in picture</h2></div>
+          <p id="edit-inset-name" class="edit-name"></p>
+          <p id="edit-inset-range" class="hint"></p>
+          <p class="hint">Drag the window on the picture to move it, and its corner to size it. Scroll over it to zoom in on its picture, and hold Ctrl while dragging to move what it shows.</p>
+          <h3>Where</h3>
+          <div class="button-row edit-inset-corners">
+            <button data-corner="tl" title="Top left">&#8598; Top left</button><button data-corner="tr" title="Top right">Top right &#8599;</button>
+            <button data-corner="bl" title="Bottom left">&#8601; Bottom left</button><button data-corner="br" title="Bottom right">Bottom right &#8600;</button>
+          </div>
+          <label class="edit-slider">Size <span id="edit-inset-size-value"></span><input id="edit-inset-size" type="range" min="6" max="100" step="1"></label>
+          <h3>Shape</h3>
+          <div class="export-pair">
+            <label>Corners <select id="edit-inset-shape"></select></label>
+            <label>Window <select id="edit-inset-aspect"></select></label>
+          </div>
+          <label class="check"><input id="edit-inset-border" type="checkbox"> White border</label>
+          <h3>Crop</h3>
+          <label class="edit-slider">Zoom <span id="edit-inset-zoom-value"></span><input id="edit-inset-zoom" type="range" min="100" max="600" step="1"></label>
+          <div class="export-pair">
+            <label>Across <input id="edit-inset-crop-x" type="range" min="0" max="100" step="1"></label>
+            <label>Up and down <input id="edit-inset-crop-y" type="range" min="0" max="100" step="1"></label>
+          </div>
+          <h3>Sound</h3>
+          <label class="edit-slider">Volume <span id="edit-inset-volume-value"></span><input id="edit-inset-volume" type="range" min="0" max="100" step="1"></label>
+          <p class="hint">A webcam recording's sound is usually your microphone. Turn it down if the main clip already has it.</p>
+          <button id="edit-inset-remove">Remove from timeline</button>
+        </div>
         <div id="edit-blur-panel" hidden>
           <div class="edit-panel-head"><button class="edit-done" title="Back to sound and shortcuts (Esc)">&#8592; Done</button><h2>Blur</h2></div>
           <p class="hint">Drag the box on the picture to put it over what you want hidden, and drag its corner to size it. Move the playhead inside the blur to see it.</p>
@@ -453,6 +484,7 @@
             <div id="edit-title-lane" class="edit-lane titles"><span id="edit-title-hint" class="lane-hint">Titles: press Add title or T</span></div>
             <div id="edit-caption-lane" class="edit-lane captions"><span id="edit-caption-hint" class="lane-hint">Subtitles: Find speech in Sound, or press Add subtitle or C</span></div>
             <div id="edit-blur-lane" class="edit-lane blurs"><span id="edit-blur-hint" class="lane-hint">Blurs: press Add blur or B</span></div>
+            <div id="edit-inset-lane" class="edit-lane insets"><span id="edit-inset-hint" class="lane-hint">Picture in picture: drag a clip here, such as your webcam, or press Record screen</span></div>
             <div id="edit-video-lane" class="edit-lane video"><span id="edit-video-hint" class="lane-hint">Drag clips here</span></div>
             <div id="edit-music-lane" class="edit-lane music"><span id="edit-music-hint" class="lane-hint">Drop music here</span></div>
             <div id="edit-voice-lane" class="edit-lane voice"><span id="edit-voice-hint" class="lane-hint">Voiceovers: press Record voice or R</span></div>
@@ -604,6 +636,35 @@
       <div class="dialog-buttons" style="margin-top: 12px">
         <button value="cancel">Cancel</button>
         <button id="layout-confirm" class="primary" value="save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="recorder-dialog">
+    <form method="dialog">
+      <h2>Record screen</h2>
+      <p>Your screen and your webcam go into two files, so the webcam can be cropped and placed afterwards. GPS Dials hides while you record. Press Stop on the little bar at the top of the screen to finish. The bar isn't recorded.</p>
+      <h3>What to record</h3>
+      <div id="recorder-sources" class="recorder-sources"></div>
+      <label class="check" id="recorder-sound-row"><input id="recorder-sound" type="checkbox" checked> The computer's own sound, such as a video playing</label>
+      <div class="recorder-pair">
+        <div>
+          <label for="recorder-camera">Webcam</label>
+          <select id="recorder-camera"></select>
+          <video id="recorder-camera-preview" class="recorder-preview" muted playsinline></video>
+        </div>
+        <div>
+          <label for="recorder-mic">Microphone</label>
+          <select id="recorder-mic"></select>
+          <div class="recorder-meter"><span id="recorder-level"></span></div>
+          <label for="recorder-fps">Frame rate</label>
+          <select id="recorder-fps"><option value="30">30 a second</option><option value="60">60 a second, for games and fast scrolling</option></select>
+        </div>
+      </div>
+      <p id="recorder-note" class="hint"></p>
+      <div class="dialog-buttons">
+        <button value="cancel">Cancel</button>
+        <button id="recorder-start" class="primary" value="start">&#9679; Start recording</button>
       </div>
     </form>
   </dialog>

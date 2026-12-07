@@ -117,6 +117,8 @@ export interface VideoItem {
   /** Titles over this stretch, from the Edit tab. */
   titles?: VideoJob['titles'];
   blurs?: VideoJob['blurs'];
+  /** Picture in picture over this stretch, from the Edit tab. */
+  insets?: VideoJob['insets'];
   captions?: VideoJob['captions'];
   captionStyle?: VideoJob['captionStyle'];
   /** Makes this stretch a transition from the end of another piece. */

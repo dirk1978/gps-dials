@@ -4,7 +4,7 @@ Free, open-source telemetry overlays for action camera footage: speed, heart rat
 
 ![Ride footage with a map, speed and heart rate dials, lean angle and an elevation profile overlaid](docs/screenshots/overlay.jpg)
 
-It is a community successor to Garmin VIRB Edit, which Garmin no longer develops. The app imports your clips and FIT or GPX files, syncs them, lets you lay out dials on a WYSIWYG canvas, and either exports an overlay for your video editor or edits and exports the finished video itself, with titles, transitions, music and voiceovers.
+It is a community successor to Garmin VIRB Edit, which Garmin no longer develops. The app imports your clips and FIT or GPX files, syncs them, lets you lay out dials on a WYSIWYG canvas, and either exports an overlay for your video editor or edits and exports the finished video itself, with titles, transitions, music, voiceovers, screen recordings and picture in picture.
 
 > **Status: early but working.** Sync, the layout editor, source comparison, the video editor and export all work. Expect rough edges, and tell us what you find.
 
@@ -52,6 +52,8 @@ The **Edit** tab is a video editor built for ride footage, so you don't need ano
 - **Free music:** press **Free music** to search Creative Commons music on [Jamendo](https://www.jamendo.com), by mood, tempo and whether it has singing, or on [Openverse](https://openverse.org), which also covers ccMixter, Freesound and more. Listen first, dragging along the preview to hear any part of it, then add the tracks you like to the music bin. Only music you can use in any video, even a monetised one, is shown. When a track asks for a credit, the app keeps it with the music and saves a credits file beside your export, ready to paste into the description.
 - **Voiceovers:** press **Record voice** and talk over the pictures as they play. Each take is saved beside your clips, and the music dips under your voice by as much as you like.
 - **Subtitles:** press **Find speech** and the app listens to your clips and writes subtitles from what's said, on your own computer, with nothing sent anywhere. Add your own with **Add subtitle** or C, correct the words, change the timing, and drag them on the picture to keep them clear of the dials and titles. The first time, it downloads a speech model of 74 to 465 MB, depending on the accuracy you pick. Finding speech works on Windows. It isn't available on Mac or Linux yet, but you can add subtitles by hand with C.
+- **Record your screen:** press **Record screen**, pick the whole screen or one window, your webcam and microphone, and whether to include the computer's own sound (on Windows). GPS Dials hides while you record, and a small Stop bar sits at the top of the screen without showing up in the recording. The screen and the webcam are saved as two MP4 files in a Recordings folder beside your clips, then go straight onto the timeline with the webcam in the corner.
+- **Picture in picture:** drag any clip onto the **Picture in picture** track to show it in a window over the others, such as your webcam over a screen recording or a dashcam over a helmet cam. Drag the window to move it, drag its corner to size it, scroll over it to zoom in on just your head, and hold Ctrl while dragging to move what it shows. Choose rounded or square corners or a circle, a square, 4:3, 16:9 or portrait window, a white border, and how loud its sound is. **Add video** brings in recordings from anywhere, such as ones made with another screen recorder.
 - **Blurs:** press B to put a blur over a face or a number plate, drag and size it on the picture, and have it follow something that moves by setting where it is at a few moments.
 - **Crop and zoom:** frame any clip in, up to 4x, or have it zoom or pan slowly from one framing to another.
 - **Dials:** synced clips show their dials in the editor, exactly as the export draws them. Untick **Show the dials on this clip** in a clip's settings to leave them off a chat or a cutaway; they come back on the next clip.
@@ -60,7 +62,7 @@ The Edit tab plays your clips from small preview copies, so cuts play straight t
 
 ## Export a finished video
 
-Everything leaves the app from the **Export** tab, as overlay files for your editor or a finished video. Don't want another editor in the way? Choose a finished video and the app trims and joins your clips, burns the dials in and writes an MP4, using your GPU where it can. When the Edit tab has clips on its timeline, the export follows the timeline, with its titles, subtitles, blurs, transitions, music and voiceovers.
+Everything leaves the app from the **Export** tab, as overlay files for your editor or a finished video. Don't want another editor in the way? Choose a finished video and the app trims and joins your clips, burns the dials in and writes an MP4, using your GPU where it can. When the Edit tab has clips on its timeline, the export follows the timeline, with its titles, subtitles, blurs, picture in picture, transitions, music and voiceovers.
 
 - **Advice:** the app reads your clips and suggests the resolution, frame rate, format and data rate that suit most of your footage. One button uses them.
 - **Trim:** without an Edit timeline, go to a point in a clip and press **Start here** or **End here**, and untick any clips you don't want.

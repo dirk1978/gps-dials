@@ -27,6 +27,7 @@ import type { ClipFacts } from '../overlay/advice.ts';
 import { cancelOverlays, exportVideo, planVideo, renderBatch, type OverlayBatch, type VideoBatch, type VideoItem } from './overlay-queue.ts';
 import { PROJECT_EXTENSION, addRecent, missingFiles, parseProject } from './project.ts';
 import { ensureProxy } from './proxy.ts';
+import { registerRecording } from './recording.ts';
 import { downloadTrack, previewHost, searchLibrary, servePreview, setUserAgent } from './music-library.ts';
 import type { LibrarySearch } from '../edit/music-library.ts';
 import { MODELS, downloadModel, listen, models, resultsDir, speechSupported, type SpeechProgress } from './speech.ts';
@@ -147,6 +148,13 @@ function registerIpc(): void {
     const id = `a${proxies.size}`;
     proxies.set(id, path);
     return { path, name: basename(path, extname(path)), duration, url: `${MEDIA_SCHEME}://${id}/audio${extname(path).toLowerCase()}` };
+  });
+
+  // What the clips list needs to know of a video added by hand, without making its preview yet.
+  ipcMain.handle('clip-info', (_event, path: string) => {
+    const { duration } = probe(path);
+    if (!(duration > 0)) throw new Error(`${basename(path)} has no video GPS Dials can read.`);
+    return { path, name: basename(path), duration, clockTime: clipClockTime(path) };
   });
 
   ipcMain.handle('load-track', (_event, path: string) => {
@@ -504,6 +512,7 @@ app.whenReady().then(async () => {
   });
 
   registerIpc();
+  registerRecording(() => window);
   window = new BrowserWindow({
     width: 1500,
     height: 900,

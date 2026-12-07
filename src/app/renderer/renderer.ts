@@ -12,6 +12,8 @@ import { createExportView, type Cut, type VideoPlan } from './export-view.ts';
 import { EMPTY_TIMELINE, duration, musicCredits, pieceFades, sections, videoLength, type Timeline } from '../../edit/timeline.ts';
 import { pieceFadeFilter, pieceSoundFilter } from '../../edit/mix.ts';
 import { blursDuring } from '../../edit/blur.ts';
+import { insetsDuring } from '../../edit/insets.ts';
+import { createRecorder, type RecorderApi } from './recorder.ts';
 import { captionsDuring, speechSpans } from '../../edit/captions.ts';
 import { creditsText, type LibrarySearch, type LibraryTrack } from '../../edit/music-library.ts';
 import { titlesDuring, type TitleStyle } from '../../edit/titles.ts';
@@ -73,7 +75,8 @@ interface SavedSync {
 
 declare global {
   interface Window {
-    gpsDials: CompareApi & {
+    gpsDials: CompareApi & RecorderApi & {
+      clipInfo(path: string): Promise<{ path: string; name: string; duration: number; clockTime: number }>;
       pickFile(kind: 'clip' | 'track' | 'audio'): Promise<string | null>;
       pickFiles(kind: 'clip' | 'track' | 'audio'): Promise<string[]>;
       loadAudio(path: string): Promise<{ path: string; name: string; duration: number; url: string }>;
@@ -569,6 +572,7 @@ const exportView = createExportView({
         const length = s.kind === 'piece' ? s.to - s.from : s.length;
         const titles = titlesDuring(edit.titles, s.start, s.start + length);
         const blurs = blursDuring(edit.blurs ?? [], s.start, s.start + length);
+        const insets = insetsDuring(edit.insets ?? [], s.start, s.start + length);
         const shown = edit.captionStyle?.show ? captionsDuring(edit.captions ?? [], s.start, s.start + length) : [];
         const captions = shown.length ? { captions: shown, captionStyle: edit.captionStyle } : {};
         // A slow zoom runs across the whole piece, so each stretch says where in the piece it starts.
@@ -577,13 +581,13 @@ const exportView = createExportView({
           // A piece's own fades only fall at ends without a transition, so they're always this stretch's ends.
           const { fadeIn, fadeOut } = pieceFades(edit, s.index);
           return {
-            ...videoItem(piece.path, { from: s.from, to: s.to }, piece), ...framed(piece, s.from), titles, blurs, ...captions,
+            ...videoItem(piece.path, { from: s.from, to: s.to }, piece), ...framed(piece, s.from), titles, insets, blurs, ...captions,
             fade: pieceFadeFilter(length, fadeIn, fadeOut), sound: pieceSoundFilter(piece.volume, s.from, length, fadeIn, fadeOut),
           };
         }
         const before = edit.pieces[s.index - 1];
         const previous = { ...videoItem(before.path, { from: before.to - length, to: before.to }, before), ...framed(before, before.to - length), sound: pieceSoundFilter(before.volume, before.to - length, length) };
-        return { ...videoItem(piece.path, { from: piece.from, to: piece.from + length }, piece), ...framed(piece, piece.from), titles, blurs, ...captions, sound: pieceSoundFilter(piece.volume, piece.from, length), transition: { kind: s.transition, previous } };
+        return { ...videoItem(piece.path, { from: piece.from, to: piece.from + length }, piece), ...framed(piece, piece.from), titles, insets, blurs, ...captions, sound: pieceSoundFilter(piece.volume, piece.from, length), transition: { kind: s.transition, previous } };
       }), ...black];
     }
     const list = clipsForTrack().length ? clipsForTrack() : folderClips;
@@ -619,8 +623,37 @@ function videoItem(path: string, part: { from: number; to: number }, piece?: { d
   return { clip: path, clipStart: start, ...part, manualRotation: path === clip?.path ? manualRotation : manualRotations.get(path) ?? 0, autoRotate: $<HTMLInputElement>('auto-rotate').checked };
 }
 
+const recorder = createRecorder(api, {
+  near: () => editView.timeline().pieces[0]?.path ?? folderClips[0]?.path ?? null,
+  status: setStatus,
+});
+
 const editView = createEditView({
   clips: () => folderClips,
+  pickVideos: () => api.pickFiles('clip'),
+  addVideos: async paths => {
+    const added: FolderClip[] = [];
+    for (const path of paths) {
+      const known = folderClips.find(c => c.path === path);
+      if (known) {
+        added.push(known);
+        continue;
+      }
+      try {
+        added.push(await api.clipInfo(path));
+      } catch (error) {
+        setStatus((error as Error).message ?? String(error));
+      }
+    }
+    const fresh = added.filter(c => !folderClips.some(k => k.path === c.path));
+    if (fresh.length) {
+      folderClips = [...folderClips, ...fresh].sort((a, b) => a.clockTime - b.clockTime);
+      editView.clipsChanged();
+      markDirty();
+    }
+    return added;
+  },
+  recordScreen: done => void recorder.open(done),
   preview: async path => {
     const loaded = await api.loadClip(path);
     const turn = path === clip?.path ? manualRotation : manualRotations.get(path) ?? 0;

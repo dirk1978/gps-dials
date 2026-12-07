@@ -3,7 +3,9 @@ import {
   MAX_ZOOM, WHOLE_FRAME, videoLength, pieceLength, pieceStarts, removeItem, setFraming, setTransition, splitAt, transitionLength, trimMusic, trimPiece, trimTitle, viewAt,
   type Framing, type View, addCaption, changeCaption, trimCaption, setCaptions, setCaptionStyle, newId,
   type MusicItem, type Piece, type Timeline, type TransitionKind, addToBin, removeFromBin, follow, type BinTrack,
+  addInset, changeInset, trimInset,
 } from '../../edit/timeline.ts';
+import { INSET_ASPECTS, INSET_SHAPES, MAX_INSET_ZOOM, insetBox, insetCrop, insetFrame, insetLength, type InsetItem } from '../../edit/insets.ts';
 import { blurAt, placeBlur, type BlurItem } from '../../edit/blur.ts';
 import { creditFor, creditLine, licenceLabel, type Credit, type LibraryKind, type LibraryLength, type LibrarySearch, type LibrarySource, type LibrarySpeed, type LibraryVocals, type LibraryTrack } from '../../edit/music-library.ts';
 import { DEFAULT_CAPTION_STYLE, captionAt, captionBand, captionsFromSpeech, drawCaption, type Caption, type CaptionCtx, type SpeechLine } from '../../edit/captions.ts';
@@ -66,6 +68,12 @@ export interface EditHost {
   /** Downloads a found track, kept beside the clip given, and returns where it went. */
   libraryDownload(id: string, near: string | null): Promise<string>;
   onSpeechProgress(listener: (progress: { stage: 'download'; fraction: number } | { stage: 'listen'; clip: number; count: number; fraction: number }) => void): void;
+  /** Video files to add to the clips, such as a screen or webcam recording from somewhere else. */
+  pickVideos(): Promise<string[]>;
+  /** Puts video files in the list of clips, and returns them as listed. */
+  addVideos(paths: string[]): Promise<BinClip[]>;
+  /** Opens the screen recorder. It calls back with the files it made once you stop. */
+  recordScreen(done: (made: { screen: string; webcam: string | null }) => void): void;
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -122,6 +130,8 @@ type Drag =
   | { kind: 'blur-trim'; id: string; edge: 'from' | 'to'; base: Timeline }
   | { kind: 'caption-move'; id: string; startX: number; moved: boolean; base: Timeline; original: number }
   | { kind: 'caption-trim'; id: string; edge: 'from' | 'to'; base: Timeline }
+  | { kind: 'inset-move'; id: string; startX: number; moved: boolean; base: Timeline; original: number }
+  | { kind: 'inset-trim'; id: string; edge: 'from' | 'to'; base: Timeline }
   | { kind: 'fade'; id: string; which: 'in' | 'out'; base: Timeline }
   | { kind: 'volume'; id: string; index: number; base: Timeline }
   | { kind: 'zoom'; startX: number; startPps: number; anchor: number; moved: boolean };
@@ -146,6 +156,7 @@ export function createEditView(host: EditHost) {
   const voiceHint = $('edit-voice-hint');
   const blurHint = $('edit-blur-hint');
   const captionHint = $('edit-caption-hint');
+  const insetHint = $('edit-inset-hint');
   let recorder: MediaRecorder | null = null;
   /** Your own title templates, saved for every project. */
   let myStyles: TitleStyle[] = [];
@@ -201,7 +212,7 @@ export function createEditView(host: EditHost) {
     // The pieces may have moved under the player, so it starts again from where it is.
     if (playing) pause();
     time = clamp(time, 0, duration(timeline));
-    const known = (id: string) => timeline.pieces.some(p => p.id === id) || timeline.music.some(m => m.id === id) || timeline.voice.some(m => m.id === id) || timeline.titles.some(m => m.id === id) || timeline.blurs.some(b => b.id === id) || timeline.captions.some(c => c.id === id);
+    const known = (id: string) => timeline.pieces.some(p => p.id === id) || timeline.music.some(m => m.id === id) || timeline.voice.some(m => m.id === id) || timeline.titles.some(m => m.id === id) || timeline.blurs.some(b => b.id === id) || timeline.captions.some(c => c.id === id) || timeline.insets.some(i => i.id === id);
     if (selected && !known(selected.replace(/^cut:/, ''))) selected = null;
     host.edited();
     prepareAll();
@@ -254,6 +265,7 @@ export function createEditView(host: EditHost) {
 
   function prepareAll(): void {
     for (const p of timeline.pieces) void prepare(p.path);
+    for (const i of timeline.insets ?? []) void prepare(i.path);
   }
 
   function renderPreparing(): void {
@@ -500,6 +512,7 @@ export function createEditView(host: EditHost) {
     ctx.clearRect(0, 0, width, height);
     dialCtx.clearRect(0, 0, width, height);
     renderBlurs(cssWidth, cssHeight);
+    renderInsets(cssWidth, cssHeight);
     if (!at && !inTail()) return;
     // The dials go under the titles, as they do in the export.
     if (at && at.piece.dials !== false && $<HTMLInputElement>('edit-show-dials').checked) {
@@ -513,6 +526,206 @@ export function createEditView(host: EditHost) {
     // Subtitles go over everything, as in the export.
     const caption = timeline.captionStyle.show ? captionAt(timeline.captions, time) : undefined;
     if (caption) drawCaption(ctx as unknown as CaptionCtx, caption.text, width, height, timeline.captionStyle);
+  }
+
+  // ---- Picture in picture ----
+
+  /** One player for each window showing, kept while it shows so it plays on smoothly. */
+  const insetWindows = new Map<string, { box: HTMLElement; video: HTMLVideoElement; handle: HTMLElement }>();
+  let insetDrag: { id: string; mode: 'move' | 'size' | 'crop'; x: number; y: number; base: Timeline; from: InsetItem } | null = null;
+
+  /** The windows showing now, over the picture, playing in step with it, as the export will draw them. */
+  function renderInsets(cssWidth: number, cssHeight: number): void {
+    const layer = $('edit-insets');
+    layer.style.width = `${cssWidth}px`;
+    layer.style.height = `${cssHeight}px`;
+    const pictured = timeline.pieces.length > 0 && time < videoLength(timeline);
+    const showing = pictured ? timeline.insets.filter(i => time >= i.start && time < i.start + insetLength(i)) : [];
+    for (const [id, w] of insetWindows) {
+      if (showing.some(i => i.id === id)) continue;
+      w.video.pause();
+      w.box.remove();
+      insetWindows.delete(id);
+    }
+    for (const inset of showing) {
+      const preview = previews.get(inset.path);
+      if (!preview) {
+        void prepare(inset.path).then(() => drawTitles());
+        continue;
+      }
+      let w = insetWindows.get(inset.id);
+      if (!w) {
+        const box = document.createElement('div');
+        box.className = 'edit-inset-window';
+        box.dataset.inset = inset.id;
+        const clip = document.createElement('div');
+        clip.className = 'edit-inset-clip';
+        const video = document.createElement('video');
+        video.preload = 'auto';
+        video.src = preview.url;
+        video.addEventListener('loadedmetadata', () => drawTitles());
+        clip.append(video);
+        const handle = document.createElement('span');
+        handle.className = 'edit-blur-size';
+        handle.dataset.size = '1';
+        box.append(clip, handle);
+        layer.append(box);
+        w = { box, video, handle };
+        insetWindows.set(inset.id, w);
+      }
+      const { box, video, handle } = w;
+      const place = insetBox(inset, cssWidth, cssHeight);
+      const frame = insetFrame(inset, place.w, place.h);
+      box.style.left = `${place.x}px`;
+      box.style.top = `${place.y}px`;
+      box.style.width = `${place.w}px`;
+      box.style.height = `${place.h}px`;
+      box.style.borderRadius = inset.shape === 'circle' ? '50%' : `${frame.radius}px`;
+      box.style.setProperty('--border', `${frame.border}px`);
+      box.classList.toggle('selected', inset.id === selected);
+      handle.hidden = inset.id !== selected;
+      box.title = `${inset.name}\nDrag to move, drag the corner to size it, scroll to zoom in on it, Ctrl and drag to move what it shows.`;
+      const vw = video.videoWidth || 16;
+      const vh = video.videoHeight || 9;
+      const crop = insetCrop(inset, vw, vh);
+      const k = place.w / crop.w;
+      video.style.width = `${vw * k}px`;
+      video.style.height = `${vh * k}px`;
+      video.style.left = `${-crop.x * k}px`;
+      video.style.top = `${-crop.y * k}px`;
+      // Its sound plays with the clips', at its own volume.
+      video.volume = clamp(inset.volume, 0, 1);
+      const want = inset.from + (time - inset.start);
+      if (playing) {
+        if (video.paused) {
+          video.currentTime = want;
+          void video.play().catch(() => {});
+        } else if (Math.abs(video.currentTime - want) > VIDEO_DRIFT_S && !video.seeking) {
+          video.currentTime = want;
+        }
+      } else {
+        if (!video.paused) video.pause();
+        if (Math.abs(video.currentTime - want) > 0.02) video.currentTime = want;
+      }
+    }
+  }
+
+  function pauseInsets(): void {
+    for (const w of insetWindows.values()) w.video.pause();
+  }
+
+  /** A clip put in a window over the others from `at`, as a webcam in the corner unless told otherwise. */
+  async function addInsetFile(path: string, at: number, look: Partial<InsetItem> = {}): Promise<void> {
+    const clip = host.clips().find(c => c.path === path);
+    const length = clip?.duration ?? (await prepare(path))?.duration;
+    if (!length) {
+      host.status(`Couldn't read ${nameOf(path)}.`);
+      return;
+    }
+    const next = addInset(timeline, { path, name: clip?.name ?? nameOf(path), duration: length }, Math.max(0, at), look);
+    selected = next.insets.at(-1)!.id;
+    commit(next);
+    host.status(`Put ${nameOf(path)} in a window over the clips. Drag it on the picture to move it, or crop it in on the right.`);
+  }
+
+  function onInsetDown(event: PointerEvent): void {
+    const box = (event.target as HTMLElement).closest<HTMLElement>('.edit-inset-window');
+    if (!box || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const inset = timeline.insets.find(i => i.id === box.dataset.inset);
+    if (!inset) return;
+    if (selected !== inset.id) {
+      selected = inset.id;
+      render();
+    }
+    $('edit-insets').setPointerCapture(event.pointerId);
+    const mode = (event.target as HTMLElement).dataset.size ? 'size' : event.ctrlKey ? 'crop' : 'move';
+    insetDrag = { id: inset.id, mode, x: event.clientX, y: event.clientY, base: timeline, from: inset };
+  }
+
+  function onInsetMove(event: PointerEvent): void {
+    if (!insetDrag) return;
+    const area = $('edit-insets').getBoundingClientRect();
+    const dx = (event.clientX - insetDrag.x) / area.width;
+    const dy = (event.clientY - insetDrag.y) / area.height;
+    const i = insetDrag.from;
+    let change: Partial<InsetItem>;
+    if (insetDrag.mode === 'size') {
+      // The corner opposite stays put.
+      const box = insetBox(i, area.width, area.height);
+      const size = clamp((box.w / area.width) + dx, 0.06, 1);
+      const left = box.x / area.width;
+      const top = box.y / area.height;
+      const tall = (size * area.width) / i.aspect / area.height;
+      change = { size, x: left + size / 2, y: top + tall / 2 };
+    } else if (insetDrag.mode === 'crop') {
+      // Dragging the picture inside the window, like moving a photo behind a frame.
+      const box = insetBox(i, area.width, area.height);
+      const span = (k: number) => (k > 1e-6 ? 1 / k : 0);
+      const vw = insetWindows.get(i.id)?.video.videoWidth || 16;
+      const vh = insetWindows.get(i.id)?.video.videoHeight || 9;
+      const crop = insetCrop(i, vw, vh);
+      const scale = box.w / crop.w;
+      change = {
+        cropX: i.cropX - (event.clientX - insetDrag.x) / scale * span(vw - crop.w),
+        cropY: i.cropY - (event.clientY - insetDrag.y) / scale * span(vh - crop.h),
+      };
+    } else {
+      change = { x: i.x + dx, y: i.y + dy };
+    }
+    timeline = changeInset(insetDrag.base, i.id, change);
+    renderInspector();
+    drawTitles();
+  }
+
+  function onInsetUp(event: PointerEvent): void {
+    if (!insetDrag) return;
+    const { base } = insetDrag;
+    insetDrag = null;
+    $('edit-insets').releasePointerCapture?.(event.pointerId);
+    if (timeline !== base) commit(timeline, base);
+  }
+
+  function insetBlock(i: InsetItem): HTMLElement {
+    const block = document.createElement('div');
+    block.className = 'edit-inset';
+    block.dataset.id = i.id;
+    block.style.left = `${x(i.start)}px`;
+    block.style.width = `${Math.max(2, x(insetLength(i)))}px`;
+    if (i.id === selected) block.classList.add('selected');
+    block.title = `${i.name}, in a window over the clips\nStarts at ${host.clock(i.start, true)}, plays for ${host.clock(insetLength(i), true)}`;
+    const label = document.createElement('span');
+    label.className = 'edit-label';
+    label.textContent = `▣ ${i.name}`;
+    block.append(label, edge('from'), edge('to'));
+    return block;
+  }
+
+  function renderInsetPanel(i: InsetItem): void {
+    const focused = document.activeElement;
+    const set = (id: string, value: number) => {
+      const input = $<HTMLInputElement>(id);
+      if (focused !== input) input.value = String(Math.round(value));
+    };
+    $('edit-inset-name').textContent = i.name;
+    $('edit-inset-range').textContent = `Plays ${host.clock(insetLength(i), true)} of ${host.clock(i.duration)}${i.from > 0 ? `, from ${host.clock(i.from, true)} into the file` : ''}, starting at ${host.clock(i.start, true)} on the timeline.`;
+    set('edit-inset-size', i.size * 100);
+    $('edit-inset-size-value').textContent = `${Math.round(i.size * 100)}% wide`;
+    set('edit-inset-zoom', i.zoom * 100);
+    $('edit-inset-zoom-value').textContent = `${i.zoom.toFixed(1)}x`;
+    set('edit-inset-crop-x', i.cropX * 100);
+    set('edit-inset-crop-y', i.cropY * 100);
+    set('edit-inset-volume', i.volume * 100);
+    $('edit-inset-volume-value').textContent = `${Math.round(i.volume * 100)}%`;
+    const shape = $<HTMLSelectElement>('edit-inset-shape');
+    if (!shape.options.length) shape.append(...INSET_SHAPES.map(o => new Option(o.label, o.shape)));
+    shape.value = i.shape;
+    const aspect = $<HTMLSelectElement>('edit-inset-aspect');
+    if (!aspect.options.length) aspect.append(...INSET_ASPECTS.map(o => new Option(o.label, String(o.aspect))));
+    aspect.value = String(INSET_ASPECTS.reduce((best, o) => (Math.abs(o.aspect - i.aspect) < Math.abs(best.aspect - i.aspect) ? o : best)).aspect);
+    aspect.disabled = i.shape === 'circle';
+    $<HTMLInputElement>('edit-inset-border').checked = i.border;
   }
 
   // ---- Blurs ----
@@ -1179,6 +1392,7 @@ export function createEditView(host: EditHost) {
     if (recorder && recorder.state === 'recording') recorder.stop();
     players.forEach(p => p.pause());
     for (const sound of sounds.values()) sound.pause();
+    pauseInsets();
     $('edit-play').textContent = 'Play';
   }
 
@@ -1744,7 +1958,7 @@ export function createEditView(host: EditHost) {
     if (!visible) return;
     redraws += 1;
     const length = duration(timeline);
-    const musicEnd = Math.max(0, ...[...timeline.music, ...timeline.voice].map(m => m.start + musicLength(m)), ...timeline.titles.map(t => t.start + t.length), ...timeline.blurs.map(b => b.start + b.length), ...timeline.captions.map(c => c.start + c.length));
+    const musicEnd = Math.max(0, ...[...timeline.music, ...timeline.voice].map(m => m.start + musicLength(m)), ...timeline.titles.map(t => t.start + t.length), ...timeline.blurs.map(b => b.start + b.length), ...timeline.captions.map(c => c.start + c.length), ...timeline.insets.map(i => i.start + insetLength(i)));
     const width = Math.max($('edit-timeline').clientWidth, x(Math.max(length, musicEnd)) + 200);
     $('edit-lanes').style.width = `${width}px`;
     renderRuler(width);
@@ -1774,6 +1988,8 @@ export function createEditView(host: EditHost) {
     voiceHint.hidden = timeline.voice.length > 0;
     $('edit-title-lane').replaceChildren(titleHint, ...timeline.titles.map(titleBlock));
     $('edit-blur-lane').replaceChildren(blurHint, ...timeline.blurs.map(blurBlock));
+    $('edit-inset-lane').replaceChildren(insetHint, ...timeline.insets.map(insetBlock));
+    insetHint.hidden = timeline.insets.length > 0;
     blurHint.hidden = timeline.blurs.length > 0;
     $('edit-caption-lane').replaceChildren(captionHint, ...timeline.captions.map(captionBlock));
     captionHint.hidden = timeline.captions.length > 0;
@@ -1791,12 +2007,14 @@ export function createEditView(host: EditHost) {
     // The blur boxes show which one is picked, so they follow the selection too.
     const blurLayer = $('edit-blurs');
     if (blurLayer.style.width) renderBlurs(parseFloat(blurLayer.style.width), parseFloat(blurLayer.style.height));
+    const insetLayer = $('edit-insets');
+    if (insetLayer.style.width) renderInsets(parseFloat(insetLayer.style.width), parseFloat(insetLayer.style.height));
     $<HTMLButtonElement>('edit-undo').disabled = past.length === 0;
     $<HTMLButtonElement>('edit-redo').disabled = future.length === 0;
     $<HTMLButtonElement>('edit-split').disabled = timeline.pieces.length === 0;
     $<HTMLButtonElement>('edit-delete').disabled = !selected;
     $('edit-summary').textContent = timeline.pieces.length
-      ? `${timeline.pieces.length} piece${timeline.pieces.length === 1 ? '' : 's'}, ${host.clock(length)}${timeline.music.length ? `, ${timeline.music.length} music` : ''}${timeline.voice.length ? `, ${timeline.voice.length} voiceover${timeline.voice.length === 1 ? '' : 's'}` : ''}${timeline.titles.length ? `, ${timeline.titles.length} title${timeline.titles.length === 1 ? '' : 's'}` : ''}${timeline.captions.length ? `, ${timeline.captions.length} subtitle${timeline.captions.length === 1 ? '' : 's'}` : ''}`
+      ? `${timeline.pieces.length} piece${timeline.pieces.length === 1 ? '' : 's'}, ${host.clock(length)}${timeline.music.length ? `, ${timeline.music.length} music` : ''}${timeline.voice.length ? `, ${timeline.voice.length} voiceover${timeline.voice.length === 1 ? '' : 's'}` : ''}${timeline.titles.length ? `, ${timeline.titles.length} title${timeline.titles.length === 1 ? '' : 's'}` : ''}${timeline.captions.length ? `, ${timeline.captions.length} subtitle${timeline.captions.length === 1 ? '' : 's'}` : ''}${timeline.insets.length ? `, ${timeline.insets.length} picture in picture` : ''}`
       : '';
   }
 
@@ -1812,7 +2030,7 @@ export function createEditView(host: EditHost) {
       item.draggable = true;
       item.tabIndex = 0;
       item.style.setProperty('--hue', String(hue(c.path)));
-      item.title = `${c.name}\nDrag onto the timeline, or double-click to add it to the end.`;
+      item.title = `${c.name}\nDrag onto the timeline, or double-click to add it to the end. Drag onto Picture in picture to show it in a window over the others, such as a webcam.`;
       const when = document.createElement('span');
       when.className = 'bin-time';
       when.textContent = new Date(c.clockTime * 1000).toLocaleTimeString('en-GB');
@@ -1951,6 +2169,9 @@ export function createEditView(host: EditHost) {
     if (selected) browsing = false;
     $('edit-library-panel').hidden = !browsing;
     if (!browsing && previewing && !previewing.startsWith('file:')) stopPreview();
+    const inset = timeline.insets.find(i => i.id === selected);
+    $('edit-inset-panel').hidden = !inset;
+    if (inset) renderInsetPanel(inset);
     const caption = timeline.captions.find(c => c.id === selected);
     $('edit-caption-panel').hidden = !caption;
     if (caption) renderCaptionPanel(caption);
@@ -1960,7 +2181,7 @@ export function createEditView(host: EditHost) {
     $('edit-music-panel').hidden = !music;
     $('edit-title-panel').hidden = !title;
     $('edit-cut-panel').hidden = cutIndex < 1;
-    const anything = Boolean(piece || music || title || blur || caption || cutIndex >= 1 || browsing);
+    const anything = Boolean(piece || music || title || blur || caption || inset || cutIndex >= 1 || browsing);
     $('edit-nothing').hidden = anything;
     $('edit-sound-panel').hidden = anything;
     // Something newly picked starts at the top of its own panel.
@@ -2103,7 +2324,7 @@ export function createEditView(host: EditHost) {
 
   function pieceAt(target: EventTarget | null): { block: HTMLElement; edge: 'from' | 'to' | null } | null {
     const el = target as HTMLElement | null;
-    const block = el?.closest<HTMLElement>('.edit-piece, .edit-music, .edit-title, .edit-blur, .edit-caption');
+    const block = el?.closest<HTMLElement>('.edit-piece, .edit-music, .edit-title, .edit-blur, .edit-caption, .edit-inset');
     if (!block) return null;
     return { block, edge: (el?.dataset.edge as 'from' | 'to' | undefined) ?? null };
   }
@@ -2188,7 +2409,14 @@ export function createEditView(host: EditHost) {
     const title = timeline.titles.find(m => m.id === id);
     const blur = timeline.blurs.find(b => b.id === id);
     const caption = timeline.captions.find(c => c.id === id);
-    if (caption) {
+    const inset = timeline.insets.find(i => i.id === id);
+    if (inset) {
+      drag = hit.edge
+        ? { kind: 'inset-trim', id, edge: hit.edge, base: timeline }
+        : { kind: 'inset-move', id, startX: event.clientX, moved: false, base: timeline, original: inset.start };
+      // Showing the window straight away makes it easy to place.
+      if (time < inset.start || time >= inset.start + insetLength(inset)) seek(inset.start + Math.min(0.5, insetLength(inset) / 2));
+    } else if (caption) {
       drag = hit.edge
         ? { kind: 'caption-trim', id, edge: hit.edge, base: timeline }
         : { kind: 'caption-move', id, startX: event.clientX, moved: false, base: timeline, original: caption.start };
@@ -2353,6 +2581,21 @@ export function createEditView(host: EditHost) {
       timeline = trimMusic(drag.base, drag.id, drag.edge, timeAtX(event.clientX));
       render();
     }
+    if (drag.kind === 'inset-move') {
+      const delta = (event.clientX - drag.startX) / pps;
+      if (!drag.moved && Math.abs(event.clientX - drag.startX) < DRAG_START_PX) return;
+      drag.moved = true;
+      timeline = changeInset(drag.base, drag.id, { start: snapToCut(Math.max(0, drag.original + delta)) });
+      render();
+      drawTitles();
+      return;
+    }
+    if (drag.kind === 'inset-trim') {
+      timeline = trimInset(drag.base, drag.id, drag.edge, snapToCut(timeAtX(event.clientX)));
+      render();
+      drawTitles();
+      return;
+    }
     if (drag.kind === 'blur-move') {
       const delta = (event.clientX - drag.startX) / pps;
       if (!drag.moved && Math.abs(event.clientX - drag.startX) < DRAG_START_PX) return;
@@ -2441,7 +2684,7 @@ export function createEditView(host: EditHost) {
       render();
       return;
     }
-    if ((finished.kind === 'music-move' || finished.kind === 'title-move' || finished.kind === 'blur-move' || finished.kind === 'caption-move') && !finished.moved) {
+    if ((finished.kind === 'music-move' || finished.kind === 'title-move' || finished.kind === 'blur-move' || finished.kind === 'caption-move' || finished.kind === 'inset-move') && !finished.moved) {
       render();
       return;
     }
@@ -2503,6 +2746,76 @@ export function createEditView(host: EditHost) {
     dropIndex = null;
     addClips([path], at);
   });
+
+  // A clip dropped on the picture in picture track goes in a window over the others, from where it's dropped.
+  const insetLane = $('edit-inset-lane');
+  insetLane.addEventListener('dragover', event => {
+    if (!event.dataTransfer?.types.includes(CLIP_TYPE)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'copy';
+    insetLane.classList.add('drop');
+  });
+  insetLane.addEventListener('dragleave', event => {
+    if (!insetLane.contains(event.relatedTarget as Node)) insetLane.classList.remove('drop');
+  });
+  insetLane.addEventListener('drop', event => {
+    const path = event.dataTransfer?.getData(CLIP_TYPE);
+    insetLane.classList.remove('drop');
+    if (!path) return;
+    event.preventDefault();
+    event.stopPropagation();
+    document.body.classList.remove('dragging');
+    void addInsetFile(path, snapToCut(Math.max(0, timeAtX(event.clientX))));
+  });
+  const insetLayer = $('edit-insets');
+  insetLayer.addEventListener('pointerdown', onInsetDown);
+  insetLayer.addEventListener('pointermove', onInsetMove);
+  insetLayer.addEventListener('pointerup', onInsetUp);
+  insetLayer.addEventListener('pointercancel', onInsetUp);
+  insetLayer.addEventListener('wheel', event => {
+    const box = (event.target as HTMLElement).closest<HTMLElement>('.edit-inset-window');
+    const inset = box && timeline.insets.find(i => i.id === box.dataset.inset);
+    if (!inset) return;
+    event.preventDefault();
+    sliderBase ??= timeline;
+    timeline = changeInset(timeline, inset.id, { zoom: clamp(inset.zoom * (event.deltaY < 0 ? 1.08 : 1 / 1.08), 1, MAX_INSET_ZOOM) });
+    selected = inset.id;
+    render();
+    drawTitles();
+    clearTimeout(wheelDone);
+    wheelDone = window.setTimeout(() => {
+      if (sliderBase && sliderBase !== timeline) commit(timeline, sliderBase);
+      sliderBase = null;
+    }, 400);
+  }, { passive: false });
+  let wheelDone = 0;
+
+  $('edit-add-video').addEventListener('click', async () => {
+    const paths = await host.pickVideos();
+    if (!paths.length) return;
+    const added = await host.addVideos(paths);
+    host.status(added.length ? `Added ${added.length === 1 ? added[0].name : `${added.length} videos`} to the clips. Drag onto the timeline, or onto Picture in picture for a window over the others.` : 'Couldn\'t read those videos.');
+  });
+  $('edit-record-screen').addEventListener('click', () => {
+    pause();
+    host.recordScreen(made => void placeRecording(made));
+  });
+
+  /** A finished screen recording goes on the end of the timeline, with the webcam in a window over it from the same moment. */
+  async function placeRecording(made: { screen: string; webcam: string | null }): Promise<void> {
+    const at = videoLength(timeline);
+    const added = await host.addVideos([made.screen, ...(made.webcam ? [made.webcam] : [])]);
+    const screen = added.find(c => c.path === made.screen);
+    if (!screen) {
+      host.status('The recording couldn\'t be read.');
+      return;
+    }
+    addClips([screen.path]);
+    if (made.webcam && added.some(c => c.path === made.webcam)) await addInsetFile(made.webcam, at);
+    seek(at);
+    host.status(made.webcam ? 'Added your recording, with the webcam in the corner. Crop and move the webcam window to suit.' : 'Added your recording to the end of the timeline.');
+  }
 
   // Music files dropped from Explorer go on the music track, where they're dropped.
   const pane = $('edit-pane');
@@ -2964,6 +3277,48 @@ export function createEditView(host: EditHost) {
   live('edit-music-start', value => changeMusic(timeline, selected!, { start: value }));
   live('edit-music-fade-in', value => changeMusic(timeline, selected!, { fadeIn: value }));
   live('edit-music-fade-out', value => changeMusic(timeline, selected!, { fadeOut: value }));
+  const liveInset = (id: string, change: (value: number) => Partial<InsetItem>) => live(id, value => {
+    const next = changeInset(timeline, selected!, change(value));
+    queueMicrotask(drawTitles);
+    return next;
+  });
+  liveInset('edit-inset-size', value => {
+    // Sized about its middle.
+    return { size: value / 100 };
+  });
+  liveInset('edit-inset-zoom', value => ({ zoom: value / 100 }));
+  liveInset('edit-inset-crop-x', value => ({ cropX: value / 100 }));
+  liveInset('edit-inset-crop-y', value => ({ cropY: value / 100 }));
+  liveInset('edit-inset-volume', value => ({ volume: value / 100 }));
+  const selectedInset = () => timeline.insets.find(i => i.id === selected) ?? null;
+  $('edit-inset-shape').addEventListener('change', event => {
+    const i = selectedInset();
+    if (i) commit(changeInset(timeline, i.id, { shape: (event.target as HTMLSelectElement).value as InsetItem['shape'] }));
+  });
+  $('edit-inset-aspect').addEventListener('change', event => {
+    const i = selectedInset();
+    if (i) commit(changeInset(timeline, i.id, { aspect: Number((event.target as HTMLSelectElement).value) }));
+  });
+  $('edit-inset-border').addEventListener('change', event => {
+    const i = selectedInset();
+    if (i) commit(changeInset(timeline, i.id, { border: (event.target as HTMLInputElement).checked }));
+  });
+  for (const button of document.querySelectorAll<HTMLButtonElement>('.edit-inset-corners button')) {
+    button.addEventListener('click', () => {
+      const i = selectedInset();
+      if (!i) return;
+      // A margin of 3% of the width all round, worked out on the picture as it's shown.
+      const area = $('edit-insets').getBoundingClientRect();
+      const ratio = area.width && area.height ? area.width / area.height : 16 / 9;
+      const margin = 0.03;
+      const tall = (i.size / i.aspect) * ratio;
+      const corner = button.dataset.corner!;
+      const x = corner.endsWith('l') ? margin + i.size / 2 : 1 - margin - i.size / 2;
+      const y = corner.startsWith('t') ? margin * ratio + tall / 2 : 1 - margin * ratio - tall / 2;
+      commit(changeInset(timeline, i.id, { x, y }));
+    });
+  }
+  $('edit-inset-remove').addEventListener('click', removeSelected);
 
   new ResizeObserver(() => {
     if (!visible) return;
@@ -3045,7 +3400,7 @@ export function createEditView(host: EditHost) {
     redraw: () => { if (visible) drawTitles(); },
     addMusic: (path: string, at = time) => addMusicFile(path, at),
     restore(saved: Timeline): void {
-      timeline = { ...saved, blurs: saved.blurs ?? [], captions: saved.captions ?? [], captionStyle: saved.captionStyle ?? DEFAULT_CAPTION_STYLE, duckSpeech: saved.duckSpeech ?? false, bin: saved.bin ?? [] };
+      timeline = { ...saved, blurs: saved.blurs ?? [], captions: saved.captions ?? [], captionStyle: saved.captionStyle ?? DEFAULT_CAPTION_STYLE, duckSpeech: saved.duckSpeech ?? false, bin: saved.bin ?? [], insets: saved.insets ?? [] };
       past = [];
       future = [];
       selected = null;

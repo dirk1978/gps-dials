@@ -320,8 +320,8 @@ body.mode-design #editor-layer { display: block; cursor: default; touch-action: 
 #recent-list { display: flex; flex-direction: column; gap: 3px; }
 .menu-items button.menu-quiet { margin-top: 6px; border-color: transparent; background: transparent; color: var(--muted); font-size: 12px; font-weight: 400; }
 #cache-dialog { width: min(480px, calc(100vw - 32px)); }
-#cache-dialog label.check { display: block; margin-bottom: 2px; }
-#cache-dialog label.check input { width: auto; margin: 0 8px 0 0; vertical-align: -1px; }
+#cache-dialog label.check, #recorder-dialog label.check { display: block; margin-bottom: 2px; }
+#cache-dialog label.check input, #recorder-dialog label.check input { width: auto; margin: 0 8px 0 0; vertical-align: -1px; }
 #cache-dialog p.hint { margin: 0 0 10px 24px; font-size: 12px; }
 #cache-dialog span.hint { color: var(--muted); font-weight: 400; }
 .project-name { max-width: 200px; overflow: hidden; color: var(--muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
@@ -490,6 +490,17 @@ dialog ol { padding-left: 20px; }
 dialog h3 { margin: 14px 0 4px; font-size: 14px; }
 dialog a { color: var(--accent); }
 dialog code { color: var(--text); }
+#recorder-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow-y: auto; }
+.recorder-sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; max-height: 300px; overflow-y: auto; margin-bottom: 8px; }
+.recorder-sources button { display: flex; flex-direction: column; gap: 4px; padding: 6px; text-align: left; font-size: 12px; font-weight: 500; border-radius: 8px; }
+.recorder-sources button img { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000; border-radius: 4px; }
+.recorder-sources button span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.recorder-sources button.chosen { outline: 2px solid var(--accent); }
+.recorder-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 10px; }
+.recorder-pair select { width: 100%; margin-bottom: 8px; }
+.recorder-preview { position: static; transform: none; height: auto; display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 8px; object-fit: contain; }
+.recorder-meter { height: 8px; border-radius: 4px; background: var(--bg); overflow: hidden; margin-bottom: 12px; }
+.recorder-meter span { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #4fd67a, #ffc23d 70%, #ff4d5e); }
 #settings-dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow-y: auto; }
 dialog label { display: block; margin-bottom: 4px; font-weight: 600; }
 
@@ -612,9 +623,21 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 .edit-cut.selected { outline: 2px solid var(--accent); }
 .edit-title { position: absolute; top: 3px; bottom: 3px; display: flex; align-items: center; padding: 0 8px; border-radius: 6px; background: linear-gradient(180deg, #4b3a6e, #34284f); border: 1px solid var(--title-accent, #b48cff); overflow: hidden; cursor: grab; }
 .edit-title.selected { outline: 2px solid var(--accent); outline-offset: -1px; z-index: 1; }
-#edit-titles, #edit-dials, #edit-blurs { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+#edit-titles, #edit-dials, #edit-blurs, #edit-insets { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
 #edit-titles { z-index: 3; }
 #edit-dials { z-index: 1; }
+#edit-insets { z-index: 1; touch-action: none; }
+.edit-inset-window { position: absolute; pointer-events: auto; cursor: move; }
+.edit-inset-window video { position: absolute; max-width: none; max-height: none; opacity: 1 !important; pointer-events: none; transform: none !important; object-fit: fill; margin: 0; }
+.edit-inset-window::after { content: ''; position: absolute; inset: 0; border: var(--border, 0) solid #fff; border-radius: inherit; pointer-events: none; }
+.edit-inset-window.selected { outline: 2px dashed rgba(255, 209, 102, 0.95); outline-offset: 3px; }
+.edit-inset-clip { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; background: #000; }
+.edit-inset-window .edit-blur-size { z-index: 2; }
+.edit-lane.insets { height: 30px; margin-top: 4px; }
+.edit-inset { position: absolute; top: 3px; bottom: 3px; display: flex; align-items: center; padding: 0 6px; border-radius: 6px; background: linear-gradient(180deg, #2f4f7a, #213a5c); border: 1px solid rgba(110, 170, 255, 0.7); overflow: hidden; cursor: grab; }
+.edit-inset.selected { outline: 2px solid var(--accent); outline-offset: -1px; z-index: 1; }
+.edit-inset .edit-label { padding: 0 4px; border-radius: 4px; background: rgba(13, 17, 27, 0.6); }
+.edit-inset-corners button { flex: 1 1 45%; }
 #edit-blurs { z-index: 2; touch-action: none; }
 .edit-blur-box { position: absolute; pointer-events: auto; cursor: move; }
 .edit-blur-box.oval { border-radius: 50%; }

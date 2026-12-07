@@ -7,6 +7,7 @@
 import { DEFAULT_TITLE_S, MIN_TITLE_S, TITLE_TEMPLATES, normaliseStyle, type TitleItem, type TitleStyle } from './titles.ts';
 import { DEFAULT_BLUR_S, DEFAULT_STRENGTH, MIN_BLUR_S, normaliseBlur, tidyBlur, type BlurItem } from './blur.ts';
 import { normaliseCredit, type Credit } from './music-library.ts';
+import { DEFAULT_LOOK, MIN_INSET_S, normaliseInset, tidyInset, type InsetItem } from './insets.ts';
 import { DEFAULT_CAPTION_STYLE, MIN_CAPTION_S, speechSpans, tidyCaption, tidyCaptionStyle, type Caption, type CaptionStyle } from './captions.ts';
 
 /** How one piece gives way to the next. The names are ffmpeg's, which draws them in the export. */
@@ -232,9 +233,11 @@ export interface Timeline {
   duckSpeech: boolean;
   /** The music bin, newest last. */
   bin: BinTrack[];
+  /** Picture in picture: other videos, such as a webcam, in a window over the clips, on their own track. */
+  insets: InsetItem[];
 }
 
-export const EMPTY_TIMELINE: Timeline = { pieces: [], music: [], voice: [], duck: 0.7, titles: [], clipVolume: 1, blurs: [], captions: [], captionStyle: DEFAULT_CAPTION_STYLE, duckSpeech: false, bin: [] };
+export const EMPTY_TIMELINE: Timeline = { pieces: [], music: [], voice: [], duck: 0.7, titles: [], clipVolume: 1, blurs: [], captions: [], captionStyle: DEFAULT_CAPTION_STYLE, duckSpeech: false, bin: [], insets: [] };
 export const MIN_PIECE_S = 0.2;
 export const DEFAULT_FADE_S = 2;
 export const DEFAULT_TRANSITION_S = 1;
@@ -375,7 +378,7 @@ export function splitAt(t: Timeline, time: number): Timeline {
 }
 
 export function removeItem(t: Timeline, id: string): Timeline {
-  return { ...t, pieces: t.pieces.filter(p => p.id !== id), music: t.music.filter(m => m.id !== id), voice: t.voice.filter(m => m.id !== id), titles: t.titles.filter(m => m.id !== id), blurs: (t.blurs ?? []).filter(b => b.id !== id), captions: (t.captions ?? []).filter(c => c.id !== id) };
+  return { ...t, pieces: t.pieces.filter(p => p.id !== id), music: t.music.filter(m => m.id !== id), voice: t.voice.filter(m => m.id !== id), titles: t.titles.filter(m => m.id !== id), blurs: (t.blurs ?? []).filter(b => b.id !== id), captions: (t.captions ?? []).filter(c => c.id !== id), insets: (t.insets ?? []).filter(i => i.id !== id) };
 }
 
 /**
@@ -413,7 +416,7 @@ export function follow(before: Timeline, after: Timeline): Timeline {
     const to = place(item.start);
     return to.gone ? [] : [{ ...item, start: Math.max(0, to.time) }];
   });
-  return { ...after, music: moved(after.music), voice: moved(after.voice), titles: moved(after.titles), blurs: footage(after.blurs ?? []), captions: footage(after.captions ?? []) };
+  return { ...after, music: moved(after.music), voice: moved(after.voice), titles: moved(after.titles), blurs: footage(after.blurs ?? []), captions: footage(after.captions ?? []), insets: moved(after.insets ?? []) };
 }
 
 /** Moves a piece so it ends up at `to` in the list as it is after the piece is taken out. */
@@ -653,6 +656,29 @@ export function endFade(m: MusicItem, videoEnd: number): number {
   return Math.max(0, Math.min(Math.max(m.fadeOut, DEFAULT_FADE_S), videoEnd - m.start));
 }
 
+/** Puts a video in a window over the clips, from `start`, with the look given or a webcam in the corner. */
+export function addInset(t: Timeline, file: { path: string; name: string; duration: number }, start: number, look: Partial<InsetItem> = {}): Timeline {
+  const item = tidyInset({ ...DEFAULT_LOOK, ...look, id: newId('i'), path: file.path, name: file.name, duration: file.duration, start: Math.max(0, start), from: 0, to: file.duration });
+  return { ...t, insets: [...(t.insets ?? []), item] };
+}
+
+export function changeInset(t: Timeline, id: string, change: Partial<Omit<InsetItem, 'id' | 'path' | 'duration'>>): Timeline {
+  return { ...t, insets: (t.insets ?? []).map(i => (i.id === id ? tidyInset({ ...i, ...change }) : i)) };
+}
+
+/** Trims an inset from either end, as music trims: the start edge keeps the rest where it was. */
+export function trimInset(t: Timeline, id: string, edge: 'from' | 'to', timelineTime: number): Timeline {
+  return {
+    ...t,
+    insets: (t.insets ?? []).map(i => {
+      if (i.id !== id) return i;
+      if (edge === 'to') return tidyInset({ ...i, to: i.from + timelineTime - i.start });
+      const from = clamp(i.from + timelineTime - i.start, Math.max(0, i.from - i.start), i.to - MIN_INSET_S);
+      return tidyInset({ ...i, from, start: i.start + from - i.from });
+    }),
+  };
+}
+
 /** Accepts a saved timeline, dropping anything that doesn't make sense rather than refusing the project. */
 export function normaliseTimeline(raw: unknown): Timeline {
   const t = raw as Partial<Timeline> | null | undefined;
@@ -701,5 +727,6 @@ export function normaliseTimeline(raw: unknown): Timeline {
         path: b.path!, name: String(b.name ?? b.path!.split(/[\\/]/).pop()), duration: b.duration!,
         ...(normaliseCredit(b.credit) ? { credit: normaliseCredit(b.credit) } : {}),
       })),
+    insets: (Array.isArray(t.insets) ? t.insets : []).flatMap(i => normaliseInset(i, newId('i')) ?? []),
   };
 }

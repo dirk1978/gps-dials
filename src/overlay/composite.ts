@@ -13,6 +13,7 @@ import { DEFAULT_UPDATE_HZ, clipGeometry, overlayFrame, registerFonts } from './
 import type { Template } from './template.ts';
 import { framingFilter, pictureChain, type Size, type VideoSettings } from './video-settings.ts';
 import { blurFilters, type BlurItem } from '../edit/blur.ts';
+import { insetBox, insetFrame, traceInset, type InsetItem } from '../edit/insets.ts';
 import { captionAt, captionBand, drawCaption, type Caption, type CaptionCtx, type CaptionStyle } from '../edit/captions.ts';
 
 const AUDIO_ARGS = ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2'];
@@ -46,6 +47,8 @@ export interface VideoJob extends Source {
   encoderArgs: string[];
   outPath: string;
   mapToken?: string;
+  /** Videos in a window over the picture during this stretch: where each starts in it, from where in its file, and for how long. */
+  insets?: { item: InsetItem; offset: number; from: number; length: number }[];
   /** Blurs showing during this stretch, with their start in its own time. */
   blurs?: BlurItem[];
   /** Titles showing during this stretch: where each starts in it, how far into the title that is, and for how long. */
@@ -139,6 +142,57 @@ export async function renderVideo(job: VideoJob, onProgress: (fraction: number) 
     shown = '[mixed]';
   }
 
+  // Picture in picture goes over the picture and dials. Each window's video is cropped to its
+  // shape, cut round by a mask for round corners or a circle, and given a border if asked for.
+  const insetSound: { input: number; volume: number; offset: number }[] = [];
+  for (const [k, part] of (job.insets ?? []).entries()) {
+    const look = part.item;
+    const box = insetBox(look, size.width, size.height);
+    const input = next++;
+    inputs.push('-ss', String(part.from), '-t', String(part.length), '-i', look.path);
+    const z = look.zoom.toFixed(4);
+    const a = look.aspect.toFixed(4);
+    const cropW = `trunc(min(iw,ih*${a})/${z}/2)*2`;
+    const cropH = `trunc(min(iw,ih*${a})/${z}/${a}/2)*2`;
+    const frame = insetFrame(look, box.w, box.h);
+    const until = (part.offset + part.length).toFixed(3);
+    const when = `enable='between(t,${part.offset.toFixed(3)},${until})'`;
+    chains.push(`[${input}:v]crop=w='${cropW}':h='${cropH}':x='(iw-ow)*${look.cropX.toFixed(4)}':y='(ih-oh)*${look.cropY.toFixed(4)}',scale=${box.w}:${box.h},setsar=1,fps=${fps},setpts=PTS-STARTPTS+${part.offset.toFixed(3)}/TB,format=yuva420p[inset${k}]`);
+    let windowed = `[inset${k}]`;
+    if (frame.radius > 0) {
+      const mask = addFeed({
+        width: box.w, height: box.h, frames: 1,
+        draw: ctx => {
+          ctx.fillStyle = '#000';
+          ctx.fillRect(0, 0, box.w, box.h);
+          ctx.fillStyle = '#fff';
+          traceInset(ctx, 0, 0, box.w, box.h, frame.radius);
+          ctx.fill();
+        },
+      }, fps);
+      chains.push(`[${mask}:v]format=gray,loop=loop=-1:size=1:start=0,setpts=N/(${fps})/TB[mask${k}]`);
+      chains.push(`[inset${k}][mask${k}]alphamerge[shaped${k}]`);
+      windowed = `[shaped${k}]`;
+    }
+    chains.push(`${shown}${windowed}overlay=${box.x}:${box.y}:eof_action=pass:${when}[inseted${k}]`);
+    shown = `[inseted${k}]`;
+    if (frame.border > 0) {
+      const ring = addFeed({
+        width: box.w, height: box.h, frames: 1,
+        draw: ctx => {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = frame.border;
+          const half = frame.border / 2;
+          traceInset(ctx, half, half, box.w - frame.border, box.h - frame.border, Math.max(0, frame.radius - half));
+          ctx.stroke();
+        },
+      }, fps);
+      chains.push(`${shown}[${ring}:v]overlay=${box.x}:${box.y}:eof_action=repeat:${when}[ringed${k}]`);
+      shown = `[ringed${k}]`;
+    }
+    if (look.volume > 0 && hasAudio(look.path)) insetSound.push({ input, volume: look.volume, offset: part.offset });
+  }
+
   // Blurs go over the picture and dials, and under the titles.
   if (job.blurs?.length) {
     chains.push(...blurFilters(job.blurs, size.width, size.height, shown, '[blurred]'));
@@ -196,15 +250,23 @@ export async function renderVideo(job: VideoJob, onProgress: (fraction: number) 
     });
     const label = (s: number) => (silent[s] != null ? `[${silent[s]}:a]` : `[${s}:a:0]`);
     const shaped = (s: number) => (sources[s].sound ? `,${sources[s].sound}` : '');
+    // The clips' own sound, then any picture in picture's sound mixed in where it plays.
+    const main = insetSound.length ? '[amain]' : '[aout]';
     if (job.transition) {
-      chains.push(`${label(1)}${SAME_SOUND}${shaped(1)}[a0];${label(0)}${SAME_SOUND}${shaped(0)}[a1];[a0][a1]acrossfade=d=${duration}[aout]`);
-      audio.push('-map', '[aout]', ...AUDIO_ARGS);
-    } else if (job.sound) {
-      chains.push(`${label(0)}${SAME_SOUND},${job.sound}[aout]`);
-      audio.push('-map', '[aout]', ...AUDIO_ARGS);
-    } else {
-      audio.push('-map', silent[0] != null ? `${silent[0]}:a` : '0:a:0', ...AUDIO_ARGS);
+      chains.push(`${label(1)}${SAME_SOUND}${shaped(1)}[a0];${label(0)}${SAME_SOUND}${shaped(0)}[a1];[a0][a1]acrossfade=d=${duration}${main}`);
+    } else if (job.sound || insetSound.length) {
+      chains.push(`${label(0)}${SAME_SOUND}${job.sound ? `,${job.sound}` : ''}${main}`);
     }
+    if (insetSound.length) {
+      const delayed = insetSound.map((s, k) => {
+        const ms = Math.round(s.offset * 1000);
+        chains.push(`[${s.input}:a:0]${SAME_SOUND},volume=${s.volume.toFixed(3)}${ms > 0 ? `,adelay=${ms}:all=1` : ''}[ia${k}]`);
+        return `[ia${k}]`;
+      });
+      chains.push(`[amain]${delayed.join('')}amix=inputs=${delayed.length + 1}:duration=first:normalize=0[aout]`);
+    }
+    if (job.transition || job.sound || insetSound.length) audio.push('-map', '[aout]', ...AUDIO_ARGS);
+    else audio.push('-map', silent[0] != null ? `${silent[0]}:a` : '0:a:0', ...AUDIO_ARGS);
   } else {
     audio.push('-an');
   }

@@ -7,6 +7,17 @@ contextBridge.exposeInMainWorld('gpsDials', {
   scanFolder: (dir: string) => ipcRenderer.invoke('scan-folder', dir),
   loadTrack: (path: string) => ipcRenderer.invoke('load-track', path),
   loadClip: (path: string) => ipcRenderer.invoke('load-clip', path),
+  clipInfo: (path: string) => ipcRenderer.invoke('clip-info', path),
+  screenSources: () => ipcRenderer.invoke('screen-sources'),
+  chooseCapture: (id: string, sound: boolean) => ipcRenderer.invoke('choose-capture', id, sound),
+  recordingOpen: (kind: string, extension: string, near: string | null, at: string | null) => ipcRenderer.invoke('recording-open', kind, extension, near, at),
+  recordingWrite: (id: number, chunk: ArrayBuffer) => ipcRenderer.invoke('recording-write', id, chunk),
+  recordingClose: (id: number, keep: boolean) => ipcRenderer.invoke('recording-close', id, keep),
+  recordingStarted: () => ipcRenderer.invoke('recording-started'),
+  recordingStopped: () => ipcRenderer.invoke('recording-stopped'),
+  onRecorderStop: (listener: () => void) => {
+    ipcRenderer.on('recorder-stop', () => listener());
+  },
   loadAudio: (path: string) => ipcRenderer.invoke('load-audio', path),
   saveRecording: (audio: ArrayBuffer, near: string | null) => ipcRenderer.invoke('save-recording', audio, near),
   titleStyles: () => ipcRenderer.invoke('title-styles'),
