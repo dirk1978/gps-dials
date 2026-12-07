@@ -628,7 +628,7 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 #edit-dials { z-index: 1; }
 #edit-insets { z-index: 1; touch-action: none; }
 .edit-inset-window { position: absolute; pointer-events: auto; cursor: move; }
-.edit-inset-window video { position: absolute; max-width: none; max-height: none; opacity: 1 !important; pointer-events: none; transform: none !important; object-fit: fill; margin: 0; }
+.edit-inset-window video { position: absolute; max-width: none; max-height: none; opacity: 1 !important; pointer-events: none; transform: none; object-fit: fill; margin: 0; }
 .edit-inset-window::after { content: ''; position: absolute; inset: 0; border: var(--border, 0) solid #fff; border-radius: inherit; pointer-events: none; }
 .edit-inset-window.selected { outline: 2px dashed rgba(255, 209, 102, 0.95); outline-offset: 3px; }
 .edit-inset-clip { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; background: #000; }

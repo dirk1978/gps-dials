@@ -585,14 +585,21 @@ export function createEditView(host: EditHost) {
       box.classList.toggle('selected', inset.id === selected);
       handle.hidden = inset.id !== selected;
       box.title = `${inset.name}\nDrag to move, drag the corner to size it, scroll to zoom in on it, Ctrl and drag to move what it shows.`;
+      // A clip filmed on its side is turned the right way up first, as the export does.
       const vw = video.videoWidth || 16;
       const vh = video.videoHeight || 9;
-      const crop = insetCrop(inset, vw, vh);
+      const rotation = ((preview.rotation % 360) + 360) % 360;
+      const sideways = rotation % 180 !== 0;
+      const [shownW, shownH] = sideways ? [vh, vw] : [vw, vh];
+      const crop = insetCrop(inset, shownW, shownH);
       const k = place.w / crop.w;
+      const middleX = (shownW / 2 - crop.x) * k;
+      const middleY = (shownH / 2 - crop.y) * k;
       video.style.width = `${vw * k}px`;
       video.style.height = `${vh * k}px`;
-      video.style.left = `${-crop.x * k}px`;
-      video.style.top = `${-crop.y * k}px`;
+      video.style.left = `${middleX - (vw * k) / 2}px`;
+      video.style.top = `${middleY - (vh * k) / 2}px`;
+      video.style.transform = rotation ? `rotate(${rotation}deg)` : 'none';
       // Its sound plays with the clips', at its own volume.
       video.volume = clamp(inset.volume, 0, 1);
       const want = inset.from + (time - inset.start);
@@ -663,8 +670,9 @@ export function createEditView(host: EditHost) {
       // Dragging the picture inside the window, like moving a photo behind a frame.
       const box = insetBox(i, area.width, area.height);
       const span = (k: number) => (k > 1e-6 ? 1 / k : 0);
-      const vw = insetWindows.get(i.id)?.video.videoWidth || 16;
-      const vh = insetWindows.get(i.id)?.video.videoHeight || 9;
+      const player = insetWindows.get(i.id)?.video;
+      const turned = (previews.get(i.path)?.rotation ?? 0) % 180 !== 0;
+      const [vw, vh] = turned ? [player?.videoHeight || 9, player?.videoWidth || 16] : [player?.videoWidth || 16, player?.videoHeight || 9];
       const crop = insetCrop(i, vw, vh);
       const scale = box.w / crop.w;
       change = {

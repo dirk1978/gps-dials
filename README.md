@@ -25,7 +25,7 @@ The downloads aren't commercially code-signed yet, so your system will warn you.
 1. Copy a day's videos and FIT files into a folder and open it. You can also open one video, and the app looks in its folder for the FIT or GPX file that matches.
 2. The app finds the matching activity and syncs every clip.
 3. Check each clip beside the map and correct any that are off. **Auto-sync this clip** redoes just the one that's open and leaves the rest alone.
-4. Optionally, cut the video together on the **Edit** tab, with titles, transitions, music and a voiceover.
+4. Optionally, cut the video together on the **Edit** tab, with titles, transitions, music, a voiceover, a screen recording and picture in picture.
 5. On the **Export** tab, make a finished video, or generate one overlay file per video for your editor, in an `overlays` folder beside your clips. Each overlay is named after its clip and fits it exactly, so it drops straight onto the track above it.
 
 ![The Sync tab, with a list of synced clips, the video and its position on the map](docs/screenshots/sync.jpg)
@@ -54,6 +54,9 @@ The **Edit** tab is a video editor built for ride footage, so you don't need ano
 - **Subtitles:** press **Find speech** and the app listens to your clips and writes subtitles from what's said, on your own computer, with nothing sent anywhere. Add your own with **Add subtitle** or C, correct the words, change the timing, and drag them on the picture to keep them clear of the dials and titles. The first time, it downloads a speech model of 74 to 465 MB, depending on the accuracy you pick. Finding speech works on Windows. It isn't available on Mac or Linux yet, but you can add subtitles by hand with C.
 - **Record your screen:** press **Record screen**, pick the whole screen or one window, your webcam and microphone, and whether to include the computer's own sound (on Windows). GPS Dials hides while you record, and a small Stop bar sits at the top of the screen without showing up in the recording. The screen and the webcam are saved as two MP4 files in a Recordings folder beside your clips, then go straight onto the timeline with the webcam in the corner.
 - **Picture in picture:** drag any clip onto the **Picture in picture** track to show it in a window over the others, such as your webcam over a screen recording or a dashcam over a helmet cam. Drag the window to move it, drag its corner to size it, scroll over it to zoom in on just your head, and hold Ctrl while dragging to move what it shows. Choose rounded or square corners or a circle, a square, 4:3, 16:9 or portrait window, a white border, and how loud its sound is. **Add video** brings in recordings from anywhere, such as ones made with another screen recorder.
+
+![The Edit tab with a second camera in a round picture in picture window over a riverside run, and its settings open](docs/screenshots/picture-in-picture.jpg)
+
 - **Blurs:** press B to put a blur over a face or a number plate, drag and size it on the picture, and have it follow something that moves by setting where it is at a few moments.
 - **Crop and zoom:** frame any clip in, up to 4x, or have it zoom or pan slowly from one framing to another.
 - **Dials:** synced clips show their dials in the editor, exactly as the export draws them. Untick **Show the dials on this clip** in a clip's settings to leave them off a chat or a cutaway; they come back on the next clip.
