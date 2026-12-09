@@ -746,14 +746,17 @@ function setMode(next: Mode): void {
   renderOverlayPreview();
   if (next === 'sync') map.invalidateSize();
   if (next === 'compare') compareView.show().catch(fail);
+  // With nothing open but clips on the Edit timeline, such as a screen recording, show its first clip.
+  const firstPiece = editView.timeline().pieces[0]?.path;
+  if ((next === 'export' || next === 'design') && !clip && !pendingClip && firstPiece) void selectClip(firstPiece);
   if (next === 'export') {
     exportView.show().catch(fail);
-    if (!clip) setStatus('Open a folder or video to export it.');
+    if (!clip && !firstPiece) setStatus('Open a folder or video to export it.');
   }
   renderClipList();
   if (next === 'design') {
     editor.refresh();
-    if (!clip) setStatus('Open a folder or video to design over your own footage.');
+    if (!clip && !firstPiece) setStatus('Open a folder or video to design over your own footage.');
   }
 }
 

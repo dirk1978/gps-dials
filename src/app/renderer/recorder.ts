@@ -113,10 +113,11 @@ export function createRecorder(api: RecorderApi, host: RecorderHost) {
   async function listDevices(): Promise<void> {
     const devices = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
     const fill = (select: HTMLSelectElement, kind: MediaDeviceKind, none: string, saved: string | null) => {
-      const chosen = select.value || saved || '';
+      // "No webcam" or "No microphone" is a choice too, so it's kept rather than swapped for the first device.
+      const chosen = select.options.length ? select.value : saved;
       const found = devices.filter(d => d.kind === kind && d.deviceId !== 'communications');
       select.replaceChildren(new Option(none, ''), ...found.map((d, i) => new Option(d.label || `${kind === 'videoinput' ? 'Camera' : 'Microphone'} ${i + 1}`, d.deviceId)));
-      select.value = found.some(d => d.deviceId === chosen) ? chosen : found[0]?.deviceId ?? '';
+      select.value = chosen === '' || found.some(d => d.deviceId === chosen) ? chosen ?? '' : found[0]?.deviceId ?? '';
     };
     fill($<HTMLSelectElement>('recorder-camera'), 'videoinput', 'No webcam', localStorage.getItem(CAMERA_KEY));
     fill($<HTMLSelectElement>('recorder-mic'), 'audioinput', 'No microphone', localStorage.getItem(MIC_KEY));
