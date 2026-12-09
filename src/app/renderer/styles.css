@@ -735,3 +735,6 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
   content: 'No dials'; position: absolute; top: 3px; right: 20px; z-index: 2; pointer-events: none;
   padding: 1px 5px; border-radius: 3px; background: rgba(13, 17, 27, 0.8); color: #d8dde8; font-size: 10px; white-space: nowrap;
 }
+
+/* The preview's Show dials only does something on the Sync tab: Export follows Add the dials, and Design always shows them. */
+body.mode-export #show-dials-label, body.mode-design #show-dials-label { display: none; }
