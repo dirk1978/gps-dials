@@ -719,6 +719,7 @@ const compareView = createCompareView($('compare-pane'), api, {
 
 function setMode(next: Mode): void {
   mode = next;
+  document.body.classList.toggle('mode-sync', next === 'sync');
   document.body.classList.toggle('mode-design', next === 'design');
   document.body.classList.toggle('mode-compare', next === 'compare');
   document.body.classList.toggle('mode-export', next === 'export');

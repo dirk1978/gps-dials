@@ -738,3 +738,6 @@ body.mode-edit main, body.mode-edit.has-folder main { grid-template-columns: 1fr
 
 /* The preview's Show dials only does something on the Sync tab: Export follows Add the dials, and Design always shows them. */
 body.mode-export #show-dials-label, body.mode-design #show-dials-label { display: none; }
+
+/* The sync buttons and instructions belong to the Sync tab. Other tabs keep the badge and any progress bar. */
+body:not(.mode-sync) footer :is(#nudge, #apply-shift, #auto-sync-clip, #auto-sync, #lock, #sync-detail) { display: none; }
